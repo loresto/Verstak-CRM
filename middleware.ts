@@ -14,12 +14,9 @@ export function middleware(req: NextRequest) {
     url.searchParams.set("next", pathname);
     return NextResponse.redirect(url);
   }
-  if (pathname === "/login" && hasSession) {
-    const url = req.nextUrl.clone();
-    url.pathname = "/";
-    url.search = "";
-    return NextResponse.redirect(url);
-  }
+  // Со /login больше не редиректим по одной только cookie: она может остаться
+  // от прежней базы, и тогда middleware с layout уходили в бесконечный цикл.
+  // Настоящую сессию проверяет сама страница входа (currentUser → redirect).
 
   const res = NextResponse.next();
   res.headers.set("X-Frame-Options", "SAMEORIGIN");

@@ -1,5 +1,7 @@
+import { redirect } from "next/navigation";
 import { Wrench } from "lucide-react";
 import { loginAction } from "./actions";
+import { currentUser } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { FieldError, Input, Label } from "@/components/ui/input";
 import { readSettings } from "@/lib/settings";
@@ -11,6 +13,10 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string; next?: string; login?: string; wait?: string }>;
 }) {
   const sp = await searchParams;
+  // Сессия проверяется по базе, а не по наличию cookie: устаревшая cookie
+  // от прежней базы больше не приводит к петле редиректов.
+  const me = await currentUser();
+  if (me) redirect(safeInternalPath(sp.next) ?? "/");
   const s = readSettings(["org_name"]);
   // Куда вернуть после входа: только внутренний путь, иначе на главную.
   const next = safeInternalPath(sp.next) ?? "/";
