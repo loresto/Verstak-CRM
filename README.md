@@ -53,6 +53,20 @@ CRM для автосервиса: рабочий инструмент адми�
 
 ![Зарплата](docs/screenshots/07-zarplata.png)
 
+## Примеры документов
+
+PDF-файлы, собранные самой CRM из демо-наряда №2026-0006 (Павел Никитин, Ford Focus).
+Откройте файл — GitHub покажет его прямо в браузере.
+
+| Документ | Файл |
+| --- | --- |
+| Акт выполненных работ | [01-akt.pdf](docs/examples/01-akt.pdf) |
+| Счёт на оплату | [02-schet.pdf](docs/examples/02-schet.pdf) |
+| Договор-заказ | [03-dogovor.pdf](docs/examples/03-dogovor.pdf) |
+| УПД (ТОРГ-12, альбомная) | [04-upd.pdf](docs/examples/04-upd.pdf) |
+| Гарантийный талон | [05-garantiya.pdf](docs/examples/05-garantiya.pdf) |
+| Дефектная ведомость | [06-defektnaya-vedomost.pdf](docs/examples/06-defektnaya-vedomost.pdf) |
+
 ## Стек
 
 Next.js 15 (App Router, server actions) · React 19 · better-sqlite3 · Tailwind CSS 4 ·
@@ -94,6 +108,7 @@ npm run dev         # http://localhost:3100
 | `types/` | Дополнительные типы TypeScript |
 | `data/` | **Локальные данные, в git не попадает**: база `crm3.db`, бэкапы, загруженные фото, очередь печати |
 | `docs/screenshots/` | Скриншоты интерфейса для README |
+| `docs/examples/` | Примеры PDF-документов, собранных CRM |
 | `AGENTS.md` | Соглашения проекта для разработки и проверки изменений |
 
 ## Лицензия
