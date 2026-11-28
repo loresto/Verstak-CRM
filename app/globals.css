@@ -1,0 +1,418 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   1. Примитивы — сырые значения, в разметке не используются.
+   ========================================================================== */
+:root {
+  --violet-600: #5b5bd6;
+  --violet-700: #4e4ec9;
+  --violet-800: #4545b4;
+  --violet-100: #eeeefb;
+  --violet-150: #e4e4fa;
+
+  --gray-0: #ffffff;
+  --gray-25: #fafafc;
+  --gray-50: #f5f5f7;
+  --gray-100: #f4f4f8;
+  --gray-150: #f1f1f5;
+  --gray-200: #e8e8ec;
+  --gray-300: #dcdce4;
+  --gray-500: #8b8e9c;
+  --gray-600: #6f7280;
+  --gray-900: #14151a;
+
+  --red-700: #a83232;
+  --red-600: #bb3a3a;
+  --red-100: #fdeeee;
+  --red-200: #f6d7d7;
+
+  --green-700: #177947;
+  --green-600: #16a34a;
+  --green-100: #e9f8ef;
+  --green-200: #cdeedb;
+
+  --amber-700: #a4660a;
+  --amber-500: #f5b301;
+  --amber-100: #fff6e5;
+  --amber-200: #f9e7c4;
+
+  --blue-700: #2563c9;
+  --blue-600: #0ea5e9;
+  --blue-100: #eaf2ff;
+  --blue-200: #d5e5ff;
+
+  --amber-600: #d97706;
+
+  --violet-accent-700: #6d3fd1;
+  --violet-accent-100: #f1ecff;
+  --violet-accent-200: #e3d8ff;
+
+  /* 3. Компонентные токены: то, что нельзя менять по месту. */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --elev-card: 0 1px 2px rgb(20 21 26 / 0.04), 0 8px 24px -16px rgb(20 21 26 / 0.18);
+  --elev-pop: 0 12px 32px -18px rgb(20 21 26 / 0.35);
+}
+
+/* ==========================================================================
+   2. Семантика — то, чем пользуется разметка (bg-surface, text-danger, ...).
+   @theme inline оставляет в утилитах ссылку на переменную, а не значение,
+   поэтому тема меняется в одном месте.
+   ========================================================================== */
+@theme inline {
+  --color-bg: var(--gray-50);
+  --color-surface: var(--gray-0);
+  --color-surface-hover: var(--gray-25);
+  --color-surface-sunken: var(--gray-100);
+  --color-surface-muted: var(--gray-150);
+  --color-surface-disabled: #f7f7f9;
+
+  --color-ink: var(--gray-900);
+  --color-muted: var(--gray-600);
+  --color-muted-soft: var(--gray-500);
+  --color-line: var(--gray-200);
+  --color-line-strong: var(--gray-300);
+
+  --color-brand: var(--violet-600);
+  --color-brand-hover: var(--violet-700);
+  --color-brand-active: var(--violet-800);
+  --color-brand-soft: var(--violet-100);
+  --color-brand-soft-hover: var(--violet-150);
+  --color-ring: var(--violet-600);
+
+  --color-danger: var(--red-600);
+  --color-danger-hover: var(--red-700);
+  --color-danger-soft: var(--red-100);
+  --color-danger-line: var(--red-200);
+
+  --color-success: var(--green-700);
+  --color-success-bright: var(--green-600);
+  --color-success-soft: var(--green-100);
+  --color-success-line: var(--green-200);
+
+  --color-warning: var(--amber-700);
+  --color-warning-bright: var(--amber-500);
+  --color-warning-strong: var(--amber-600);
+  --color-warning-soft: var(--amber-100);
+  --color-warning-line: var(--amber-200);
+
+  --color-info: var(--blue-700);
+  --color-info-bright: var(--blue-600);
+  --color-info-soft: var(--blue-100);
+  --color-info-line: var(--blue-200);
+
+  --color-accent: var(--violet-accent-700);
+  --color-accent-soft: var(--violet-accent-100);
+  --color-accent-line: var(--violet-accent-200);
+
+  --font-sans: ui-sans-serif, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial,
+    sans-serif;
+  --radius-xl2: 1.15rem;
+  --shadow-card: var(--elev-card);
+  --shadow-pop: var(--elev-pop);
+}
+
+/* ==========================================================================
+   Состояния. Один фокус-ринг на всё приложение: 2px + отступ 2px.
+   На ошибочных полях (aria-invalid) ринг красный.
+   ========================================================================== */
+/* Страховка: любой интерактивный элемент получает тот же ринг,
+   даже если у него нет собственных классов состояния. */
+@layer base {
+  a:focus-visible,
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="menuitem"]:focus-visible,
+  summary:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+  &[aria-invalid="true"]:focus-visible,
+  &[aria-invalid="true"]:focus {
+    outline-color: var(--color-danger);
+  }
+}
+
+/* Баннер ошибки формы: один вид во всех диалогах и на страницах. */
+@utility form-error {
+  border-radius: 0.65rem;
+  background: var(--color-danger-soft);
+  padding: 0.5rem 0.75rem;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--color-danger);
+}
+
+/* ==========================================================================
+   Базовые стили
+   ========================================================================== */
+/* В @layer base: иначе нелейерное правило перебивает border-* утилиты
+   (например aria-invalid:border-danger) и цвет границы не меняется. */
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "cv11";
+}
+
+::selection {
+  background: var(--color-brand-soft-hover);
+}
+
+/* тонкая сетка на фоне рабочей области */
+.bg-grid {
+  background-image: radial-gradient(circle at 1px 1px var(--color-line-strong) 1px, transparent 0);
+  background-size: 22px 22px;
+}
+
+.doc-paper {
+  font-family: "Times New Roman", Tinos, "Liberation Serif", Georgia, serif;
+}
+
+.card-shadow {
+  box-shadow: var(--elev-card);
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 999px;
+}
+
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  min-height: 2.5rem;
+}
+
+select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236f7280' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+/* ==========================================================================
+   Движение. Коротко (140–240 мс) и мягко: окна не «выскакивают», страницы
+   не мигают. Всё выключается системной настройкой «уменьшить движение».
+   ========================================================================== */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dialog-panel-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes sheet-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Модальные окна: Radix сам держит элемент в DOM до конца анимации закрытия. */
+.dialog-overlay[data-state="open"] {
+  animation: fade-in 180ms ease-out both;
+}
+.dialog-overlay[data-state="closed"] {
+  animation: fade-out 140ms ease-in both;
+}
+.dialog-panel[data-state="open"] {
+  animation: dialog-panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.dialog-panel[data-state="closed"] {
+  animation: dialog-panel-out 140ms ease-in both;
+}
+
+/* Шторка «Все разделы» на телефоне: появление и закрытие с анимацией. */
+.anim-fade-in {
+  animation: fade-in 180ms ease-out both;
+}
+.anim-fade-out {
+  animation: fade-out 140ms ease-in both;
+}
+.anim-sheet-in {
+  animation: sheet-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.anim-sheet-out {
+  animation: sheet-out 150ms ease-in both;
+}
+
+/* Смена страницы: содержимое мягко проявляется снизу. */
+.page-enter {
+  animation: page-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog-overlay[data-state="open"],
+  .dialog-overlay[data-state="closed"],
+  .dialog-panel[data-state="open"],
+  .dialog-panel[data-state="closed"],
+  .anim-fade-in,
+  .anim-fade-out,
+  .anim-sheet-in,
+  .anim-sheet-out,
+  .page-enter {
+    animation: none !important;
+  }
+}
+
+@page {
+  size: A4;
+  margin: 20mm 10mm 20mm 20mm;
+}
+
+/* На телефоне колонки календаря уже — видно больше дней без зума. */
+@media screen and (max-width: 640px) {
+  .cal-scroll {
+    --cal-day-min: 150px;
+  }
+}
+
+/* На телефоне A4-лист сжимаем: иначе таблица документа шире экрана
+   и вся страница уезжает в горизонтальную прокрутку. */
+@media screen and (max-width: 640px) {
+  .doc-paper.print-page {
+    padding: 6mm 4mm !important;
+    min-height: 0 !important;
+    font-size: 9pt;
+  }
+  .doc-paper.print-page table,
+  .doc-paper.print-page th,
+  .doc-paper.print-page td {
+    font-size: 7.5pt !important;
+  }
+  .doc-paper.print-page th,
+  .doc-paper.print-page td {
+    padding-left: 2px !important;
+    padding-right: 2px !important;
+  }
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+  aside,
+  .app-header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  .lg\:pl-\[236px\] {
+    padding-left: 0 !important;
+  }
+  main {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .print-page {
+    box-shadow: none !important;
+    border: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    width: auto !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .print-page thead {
+    display: table-header-group;
+  }
+  .print-page tfoot {
+    display: table-footer-group;
+  }
+  .print-page table {
+    page-break-inside: auto;
+  }
+  .print-page tr {
+    page-break-inside: avoid;
+  }
+}

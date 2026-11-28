@@ -1,0 +1,3 @@
+ALTER TABLE users ADD COLUMN pay_percent REAL NOT NULL DEFAULT 0;
+ALTER TABLE clients ADD COLUMN discount_pct REAL NOT NULL DEFAULT 0;
+ALTER TABLE order_items ADD COLUMN done_percent REAL;

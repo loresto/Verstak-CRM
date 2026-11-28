@@ -1,0 +1,6 @@
+ALTER TABLE clients ADD COLUMN kind TEXT NOT NULL DEFAULT 'person';
+ALTER TABLE clients ADD COLUMN legal_address TEXT;
+ALTER TABLE clients ADD COLUMN inn TEXT;
+ALTER TABLE clients ADD COLUMN kpp TEXT;
+ALTER TABLE clients ADD COLUMN ogrn TEXT;
+ALTER TABLE clients ADD COLUMN contact_name TEXT;
