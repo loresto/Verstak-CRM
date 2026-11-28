@@ -31,7 +31,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <span className="grid size-8 place-items-center rounded-lg bg-brand text-white">
               <Wrench className="size-4" />
             </span>
-            <span className="text-sm font-semibold">CRM 3.0</span>
+            <span className="text-sm font-semibold">Верстак</span>
           </div>
           <p className="hidden text-[13px] text-muted first-letter:uppercase lg:block">{today}</p>
           <div className="flex items-center gap-2">

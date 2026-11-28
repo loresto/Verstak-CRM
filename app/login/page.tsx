@@ -37,7 +37,7 @@ export default async function LoginPage({
             <Wrench className="size-4" />
           </span>
           <div className="leading-tight">
-            <p className="text-[15px] font-semibold tracking-tight">CRM 3.0</p>
+            <p className="text-[15px] font-semibold tracking-tight">Верстак</p>
             <p className="text-[11px] text-muted">{s.org_name}</p>
           </div>
         </div>

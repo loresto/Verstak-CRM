@@ -3,8 +3,8 @@ import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 
 export const metadata: Metadata = {
-  title: "CRM 3.0",
-  description: "CRM автосервиса: записи, заказ-наряды, документы, MAX-бот с ИИ",
+  title: "Верстак",
+  description: "Верстак — CRM автосервиса: записи, заказ-наряды, документы, MAX-бот с ИИ",
 };
 
 export const viewport: Viewport = {

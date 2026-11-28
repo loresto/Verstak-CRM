@@ -90,7 +90,7 @@ export function TestSend({ userId }: { userId: string }) {
       disabled={pending}
       onClick={() =>
         start(async () => {
-          const r = await sendBotTest(userId, "Тест связи из CRM 3.0 ✅");
+          const r = await sendBotTest(userId, "Тест связи из Верстака ✅");
           if (!r.ok) { toast.error(r.error || "Не отправилось"); return; }
           toast.success("Сообщение ушло в MAX");
         })

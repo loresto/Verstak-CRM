@@ -90,7 +90,7 @@ export function Sidebar({ user, org }: { user: SessionUser; org: string }) {
           <Wrench className="size-4" />
         </span>
         <div className="leading-tight">
-          <p className="text-[14px] font-semibold tracking-tight">CRM 3.0</p>
+          <p className="text-[14px] font-semibold tracking-tight">Верстак</p>
           <p className="max-w-[140px] truncate text-[11px] text-muted">{org}</p>
         </div>
       </div>

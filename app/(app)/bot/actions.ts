@@ -73,11 +73,11 @@ export async function botCheck(): Promise<{
 export async function sendBotTest(userId: string, text: string): Promise<Result> {
   const me = await requireUser();
   if (me.role !== "admin") return { ok: false, error: "Только администратор" };
-  const res = await maxSend(null, userId, text || "Тест связи из CRM 3.0");
+  const res = await maxSend(null, userId, text || "Тест связи из Верстака");
   if (!res.ok) return { ok: false, error: res.error || `HTTP ${res.status}` };
   sqlite
     .prepare("INSERT INTO bot_messages (chat_id, direction, text) VALUES (?,?,?)")
-    .run(userId, "out", text || "Тест связи из CRM 3.0");
+    .run(userId, "out", text || "Тест связи из Верстака");
   revalidatePath("/bot");
   return { ok: true };
 }
