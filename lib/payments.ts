@@ -4,6 +4,7 @@
  */
 import { sqlite } from "@/lib/db";
 import { logAction } from "@/lib/audit";
+import { todayISO } from "@/lib/date";
 
 export const PAYMENT_METHODS: Record<string, string> = {
   cash: "Наличные",
@@ -36,17 +37,34 @@ export function addPayment(opts: {
   method: string;
   note?: string | null;
   userId: number;
+  /** Клиент для платежа без наряда (предоплата, аренда, услуга вне наряда). */
+  clientId?: number | null;
 }): { ok: boolean; error?: string } {
   const amount = Math.round(Number(opts.amount) * 100) / 100;
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Сумма должна быть больше нуля" };
   const method = PAYMENT_METHODS[opts.method] ? opts.method : "cash";
 
-  let clientId: number | null = null;
+  let clientId: number | null = opts.orderId ? null : (opts.clientId ?? null);
+  if (clientId) {
+    const client = sqlite.prepare("SELECT id FROM clients WHERE id = ?").get(clientId) as { id: number } | undefined;
+    if (!client) return { ok: false, error: "Клиент не найден" };
+  }
   if (opts.orderId) {
     const order = sqlite
-      .prepare("SELECT id, client_id FROM orders WHERE id = ?")
-      .get(opts.orderId) as { id: number; client_id: number | null } | undefined;
+      .prepare(
+        `SELECT o.id, o.client_id,
+                COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id = o.id),0)
+                  - o.discount - o.paid AS due
+         FROM orders o WHERE o.id = ?`
+      )
+      .get(opts.orderId) as { id: number; client_id: number | null; due: number } | undefined;
     if (!order) return { ok: false, error: "Наряд не найден" };
+    // Переплата не создаёт отрицательный долг: сумма ограничена остатком наряда.
+    const due = Math.round(Number(order.due || 0) * 100) / 100;
+    if (due <= 0.5) return { ok: false, error: "Наряд уже оплачен — принимать больше нечего" };
+    if (amount > due + 0.5) {
+      return { ok: false, error: `Сумма больше остатка: к оплате ${due.toFixed(2)} ₽` };
+    }
     clientId = order.client_id;
   }
 
@@ -63,12 +81,22 @@ export function addPayment(opts: {
       .run(amount, PAYMENT_METHODS[method], opts.orderId);
   }
 
-  logAction(opts.userId, "payment.add", "order", opts.orderId || undefined, { amount, method });
+  logAction(opts.userId, "payment.add", opts.orderId ? "order" : "client", opts.orderId || clientId || undefined, {
+    amount,
+    method,
+  });
   return { ok: true };
 }
 
+/** Клиенты для ручного платежа в кассе: короткий список без лишних полей. */
+export function cashClients(): { id: number; name: string; phone: string }[] {
+  return sqlite
+    .prepare("SELECT id, name, phone FROM clients ORDER BY favorite DESC, name LIMIT 300")
+    .all() as { id: number; name: string; phone: string }[];
+}
+
 export function cashDay(dateISO?: string): CashSummary {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateISO || "") ? (dateISO as string) : new Date().toISOString().slice(0, 10);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateISO || "") ? (dateISO as string) : todayISO();
   const rows = sqlite
     .prepare(
       `SELECT p.id, p.amount, p.method, p.note, p.created_at, p.order_id,
@@ -109,12 +137,12 @@ export function revenueBetween(fromISO: string, toISO: string): { total: number;
 }
 
 export function revenueToday(): { total: number; count: number } {
-  const d = new Date().toISOString().slice(0, 10);
+  const d = todayISO();
   return revenueBetween(d, d);
 }
 
 export function revenueMonth(): { total: number; count: number } {
-  const d = new Date().toISOString().slice(0, 10);
+  const d = todayISO();
   return revenueBetween(`${d.slice(0, 7)}-01`, d);
 }
 

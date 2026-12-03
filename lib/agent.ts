@@ -9,7 +9,7 @@ import { sqlite } from "@/lib/db";
 import { notifyClient } from "@/lib/notify";
 import { notifyMasterBooking } from "@/lib/bot/booking-notify";
 import { logAction } from "@/lib/audit";
-import { fmtDate, fmtTime } from "@/lib/date";
+import { fmtDate, fmtTime, todayISO } from "@/lib/date";
 import { money } from "@/lib/utils";
 
 export type AgentProposal =
@@ -148,7 +148,7 @@ export async function runAgentAction(
     o.client_id,
     `Здравствуйте! Напоминаем: по наряду № ${o.number} осталось оплатить ${money(Number(o.due))}.\n` +
       "Оплатить можно в сервисе. Если оплата уже прошла — просто проигнорируйте сообщение.",
-    { kind: "debt-reminder", dedupeKey: `debt-reminder:${o.id}:${new Date().toISOString().slice(0, 10)}` }
+    { kind: "debt-reminder", dedupeKey: `debt-reminder:${o.id}:${todayISO()}` }
   );
   logAction(actorId, "assistant.remind_debtor", "order", o.id, { sent });
   return {

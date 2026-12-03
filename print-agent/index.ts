@@ -21,6 +21,8 @@ type Job = {
   document_id: number;
   status: string;
   attempts: number;
+  /** Принтер, выбранный при постановке задания; пусто — общий из настроек. */
+  printer: string | null;
 };
 
 type Doc = {
@@ -46,7 +48,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function claimJob(): Job | null {
   const job = sqlite
     .prepare(
-      "SELECT id, document_id, status, attempts FROM print_jobs WHERE status='pending' ORDER BY id LIMIT 1"
+      "SELECT id, document_id, status, attempts, printer FROM print_jobs WHERE status='pending' ORDER BY id LIMIT 1"
     )
     .get() as Job | undefined;
   if (!job) return null;
@@ -90,7 +92,11 @@ async function processJob(job: Job) {
   const file = path.join(dir, `${doc.number.replace(/[^\p{L}\p{N}._-]+/gu, "_")}-${job.id}.pdf`);
   fs.writeFileSync(file, pdf);
 
-  const printer = configuredPrinter() || (await getDefaultPrinter().catch(() => null))?.name || "";
+  const printer =
+    (job.printer || "").trim() ||
+    configuredPrinter() ||
+    (await getDefaultPrinter().catch(() => null))?.name ||
+    "";
 
   if (DRY) {
     console.log(
@@ -126,6 +132,12 @@ async function tick(lastBeat: { at: number }) {
 }
 
 async function main() {
+  // Задание, зависшее в «печатается» после падения агента, возвращаем в очередь.
+  sqlite
+    .prepare(
+      "UPDATE print_jobs SET status='pending', started_at=NULL WHERE status='printing' AND (started_at IS NULL OR started_at < datetime('now','localtime','-10 minutes'))"
+    )
+    .run();
   const printer = configuredPrinter() || (await getDefaultPrinter().catch(() => null))?.name || "";
   console.log("Печатный агент CRM запущен");
   console.log(`Принтер: ${printer || "не найден — подключите принтер или задайте PRINT_PRINTER"}`);

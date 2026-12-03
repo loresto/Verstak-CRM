@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { randomInt } from "node:crypto";
-import { db, sqlite, users } from "@/lib/db";
+import { db, sessions, sqlite, users } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { resolveBotUsername } from "@/lib/bot/profile";
 import { setSettings } from "@/lib/settings";
@@ -63,7 +63,7 @@ export async function savePay(formData: FormData) {
   const user = await requireUser();
   if (user.role !== "admin") redirect("/settings?error=rights");
   const link = String(formData.get("pay_sbp_link") || "").trim().slice(0, 500);
-  if (link && !/^https?:\/\/[^\s]+$/i.test(link)) redirect("/settings?tab=general&error=paylink");
+  if (link && !/^https:\/\/[^\s]+$/i.test(link)) redirect("/settings?tab=general&error=paylink");
   setSettings({
     pay_sbp_phone: digits(String(formData.get("pay_sbp_phone") || "")).slice(-10),
     pay_sbp_bank: String(formData.get("pay_sbp_bank") || "").trim() || "Ozon Банк",
@@ -90,6 +90,25 @@ export async function saveHours(formData: FormData) {
   redirect("/settings?saved=hours");
 }
 
+/** Число постов и пороги ТО — в интерфейсе, а не в коде. */
+export async function saveServiceLimits(formData: FormData) {
+  const user = await requireUser();
+  if (user.role !== "admin") redirect("/settings?error=rights");
+  const posts = String(formData.get("posts") || "")
+    .split(/[,\s]+/)
+    .map((v) => Number(v))
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 20);
+  setSettings({
+    posts: [...new Set(posts)].sort((a, b) => a - b).join(",") || "1,2",
+    maint_km: String(Math.max(1000, Number(formData.get("maint_km")) || 10000)),
+    maint_months: String(Math.min(60, Math.max(1, Number(formData.get("maint_months")) || 12))),
+  });
+  logAction(user.id, "settings.limits");
+  revalidatePath("/settings");
+  revalidatePath("/bookings");
+  redirect("/settings?saved=limits");
+}
+
 export async function savePublic(formData: FormData) {
   const user = await requireUser();
   if (user.role !== "admin") redirect("/settings?error=rights");
@@ -111,8 +130,9 @@ export async function savePrint(formData: FormData) {
   const user = await requireUser();
   if (user.role !== "admin") redirect("/settings?error=rights");
   const printer = String(formData.get("print_printer") || "").trim().slice(0, 120);
-  setSettings({ print_printer: printer });
-  logAction(user.id, "settings.print", undefined, undefined, { printer });
+  const printerA4 = String(formData.get("print_printer_a4") || "").trim().slice(0, 120);
+  setSettings({ print_printer: printer, print_printer_a4: printerA4 });
+  logAction(user.id, "settings.print", undefined, undefined, { printer, printerA4 });
   revalidatePath("/settings");
   redirect("/settings?saved=print");
 }
@@ -140,8 +160,8 @@ export async function testAI(): Promise<{ ok: boolean; model: string; error?: st
 const userSchema = z.object({
   name: z.string().trim().min(2, "Укажите имя").max(100),
   login: z.string().trim().min(3, "Логин от 3 символов").max(40).regex(/^[a-z0-9._-]+$/i, "Логин: латиница, цифры, ._-"),
-  password: z.string().min(4, "Пароль от 4 символов").max(100),
-  role: z.enum(["admin", "master"]),
+  password: z.string().min(8, "Пароль от 8 символов").max(100),
+  role: z.enum(["admin", "manager", "master"]),
   phone: z.string().trim().max(30).optional().or(z.literal("")),
 });
 
@@ -177,7 +197,7 @@ const editSchema = z.object({
   name: z.string().trim().min(2, "Укажите имя").max(100),
   login: z.string().trim().min(3, "Логин от 3 символов").max(40).regex(/^[a-z0-9._-]+$/i, "Логин: латиница, цифры, ._-"),
   password: z.string().max(100).optional().or(z.literal("")),
-  role: z.enum(["admin", "master"]),
+  role: z.enum(["admin", "manager", "master"]),
   phone: z.string().trim().max(30).optional().or(z.literal("")),
   color: z.string().trim().max(20).optional().or(z.literal("")),
   pay_percent: z.coerce.number().min(0).max(100).optional().or(z.literal(0)),
@@ -231,7 +251,7 @@ export async function setUserActive(id: number, active: boolean): Promise<Result
 export async function resetUserPassword(id: number, password: string): Promise<Result> {
   const me = await requireUser();
   if (me.role !== "admin") return { ok: false, error: "Меняет администратор" };
-  if (password.length < 4) return { ok: false, error: "Пароль от 4 символов" };
+  if (password.length < 8) return { ok: false, error: "Пароль от 8 символов" };
   db.update(users).set({ passwordHash: await bcrypt.hash(password, 10) }).where(eq(users.id, id)).run();
   logAction(me.id, "user.password", "user", id);
   return { ok: true };
@@ -317,6 +337,14 @@ export async function unlinkStaffMax(userId: number): Promise<Result> {
   return { ok: true };
 }
 
+/** Выйти на всех устройствах: удаляем все сессии пользователя. */
+export async function signOutEverywhere() {
+  const me = await requireUser();
+  db.delete(sessions).where(eq(sessions.userId, me.id)).run();
+  logAction(me.id, "user.sessions_revoke", "user", me.id);
+  redirect("/login");
+}
+
 export async function changeMyPassword(formData: FormData) {
   const me = await requireUser();
   const current = String(formData.get("current") || "");
@@ -325,7 +353,7 @@ export async function changeMyPassword(formData: FormData) {
   if (!row || !(await bcrypt.compare(current, row.passwordHash))) {
     redirect("/settings?error=password");
   }
-  if (next.length < 4) redirect("/settings?error=short");
+  if (next.length < 8) redirect("/settings?error=short");
   db.update(users).set({ passwordHash: await bcrypt.hash(next, 10) }).where(eq(users.id, me.id)).run();
   logAction(me.id, "user.self_password", "user", me.id);
   redirect("/settings?saved=password");

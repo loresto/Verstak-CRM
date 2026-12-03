@@ -2,16 +2,18 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Banknote, ChevronLeft, ChevronRight, CreditCard, Landmark, Wallet } from "lucide-react";
 import { currentUser } from "@/lib/auth";
-import { cashDay } from "@/lib/payments";
+import { cashClients, cashDay } from "@/lib/payments";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TBody, THead, Row } from "@/components/ui/table";
 import { Empty } from "@/components/empty";
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { fmtDate, fmtDateTime, todayISO } from "@/lib/date";
 import { money } from "@/lib/utils";
 import { cn } from "@/lib/utils";
+import { DeletePaymentButton } from "@/components/cash/delete-payment";
+import { ManualPayment } from "@/components/cash/manual-payment";
 
 export const dynamic = "force-dynamic";
 
@@ -30,12 +32,13 @@ function shift(dateISO: string, days: number) {
 export default async function CashPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
   const me = await currentUser();
   if (!me) redirect("/login");
-  if (me.role !== "admin") redirect("/work");
+  if (me.role === "master") redirect("/work");
 
   const sp = await searchParams;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.date || "") ? (sp.date as string) : today;
   const summary = cashDay(date);
+  const clients = cashClients();
 
   return (
     <div>
@@ -64,6 +67,8 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
         ) : null}
         <span className="ml-auto text-[12.5px] text-muted">Платежей: {summary.count}</span>
       </div>
+
+      <ManualPayment clients={clients} />
 
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {summary.byMethod.map((m) => {
@@ -94,6 +99,7 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
                   <th>Наряд / клиент</th>
                   <th>Принял</th>
                   <th className="text-right">Сумма</th>
+                  <th className="w-8" />
                 </tr>
               </THead>
               <TBody>
@@ -121,13 +127,16 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
                     <td className={cn("whitespace-nowrap text-right text-[13px] font-medium tabular-nums")}>
                       {money(r.amount)}
                     </td>
+                    <td className="text-right">
+                      <DeletePaymentButton id={r.id} amount={money(r.amount)} />
+                    </td>
                   </Row>
                 ))}
               </TBody>
             </Table>
           </div>
         ) : (
-          <Empty title="Платежей за этот день нет" hint="Оплата принимается в карточке наряда — оттуда попадает в кассу." />
+          <Empty title="Платежей за этот день нет" hint="Примите оплату по наряду или добавьте платёж без наряда выше." />
         )}
       </Card>
     </div>

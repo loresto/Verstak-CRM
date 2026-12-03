@@ -24,11 +24,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     String(row.order_id),
     path.basename(row.file)
   );
+  // Отдаём только растровые форматы и не даём браузеру угадывать тип.
+  const SAFE = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+  const mime = SAFE.has(row.mime) ? row.mime : "";
+  if (!mime) return new NextResponse("Неподдерживаемый формат", { status: 415 });
   try {
     const buf = await fs.readFile(full);
     return new NextResponse(new Uint8Array(buf), {
       headers: {
-        "Content-Type": row.mime || "image/jpeg",
+        "Content-Type": mime,
+        "Content-Disposition": `inline; filename="photo-${Number(id)}.${mime.split("/")[1]}"`,
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=120",
       },
     });

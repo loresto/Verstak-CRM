@@ -252,7 +252,7 @@ export function buildDocument(
             alignment: "center",
             margin: [
                 0,
-                16,
+                8,
                 0,
                 2
             ]
@@ -290,9 +290,9 @@ export function buildDocument(
     const parties = {
         margin: [
             0,
-            12,
+            8,
             0,
-            10
+            6
         ],
         table: {
             widths: [
@@ -502,10 +502,10 @@ export function buildDocument(
             vLineWidth: ()=>0.5,
             hLineColor: ()=>"#000000",
             vLineColor: ()=>"#000000",
-            paddingTop: ()=>3.5,
-            paddingBottom: ()=>3.5,
-            paddingLeft: ()=>4,
-            paddingRight: ()=>4
+            paddingTop: ()=>2.5,
+            paddingBottom: ()=>2.5,
+            paddingLeft: ()=>3.5,
+            paddingRight: ()=>3.5
         },
         margin: [
             0,
@@ -553,7 +553,7 @@ export function buildDocument(
     const signatures = (leftTitle: string, leftName: string, secondLine?: string)=>({
             margin: [
                 0,
-                22,
+                6,
                 0,
                 0
             ],
@@ -1648,7 +1648,8 @@ export function buildDocument(
     }
     // УПД повторяет форму ТОРГ-12 — её печатают на листе А4 в альбомной ориентации.
     const landscape = kind === "upd";
-    const pageMargins: [number, number, number, number] = landscape ? [26, 22, 18, 22] : [57, 57, 28, 57];
+    // Акт на 1–5 позиций должен помещаться на один лист: меньше верхний отступ и блок подписей.
+    const pageMargins: [number, number, number, number] = landscape ? [22, 18, 16, 18] : [50, 34, 20, 50];
     return {
         pageSize: "A4",
         ...(landscape ? {
@@ -1693,14 +1694,14 @@ export function buildDocument(
                 {
                     margin: [
                         0,
-                        22,
+                        6,
                         0,
                         0
                     ],
                     columns: [
                         {
                             image: payQr.dataUrl,
-                            width: 64
+                            width: 48
                         },
                         {
                             width: "*",

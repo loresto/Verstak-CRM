@@ -3,7 +3,7 @@
  * и расписание приёма. Все данные берутся из той же базы, что и CRM.
  */
 import { sqlite } from "@/lib/db";
-import { fmtTime, monthStart } from "@/lib/date";
+import { fmtTime, monthStart, todayISO } from "@/lib/date";
 import { fmtPhone, money } from "@/lib/utils";
 import type { MaxButton } from "@/lib/max";
 
@@ -302,7 +302,7 @@ export function masterBookings(staffId: number): string {
 
   if (!rows.length) return "📅 На сегодня и завтра записей к вам нет.";
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const lines = rows.map((r) => {
     const day = r.start_at.slice(0, 10) === today ? "сегодня" : "завтра";
     return `${fmtTime(r.start_at)} (${day}) · пост ${r.post} · ${r.client || "клиент"}${r.phone ? ` (${fmtPhone(r.phone)})` : ""} — ${r.service || "ремонт"}`;

@@ -5,11 +5,12 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db, bookings, orders, orderItems, services, sqlite } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireStaff, requireUser } from "@/lib/auth";
 import { logAction } from "@/lib/audit";
 import { nextOrderNumber } from "@/lib/queries";
 import { isAssignableMaster } from "@/lib/staff";
-import { findFreeSlots, nearestSlotHint } from "@/lib/slots";
+import { findFreeSlots, nearestSlotHint, postsFromSettings } from "@/lib/slots";
+import { readSettings } from "@/lib/settings";
 import type { FreeSlot } from "@/lib/types";
 import { notifyMasterBooking } from "@/lib/bot/booking-notify";
 import { alertLateCancel } from "@/lib/bot/alerts";
@@ -32,6 +33,36 @@ function parse(formData: FormData) {
   return schema.safeParse(Object.fromEntries(formData));
 }
 
+function minutes(value: string) {
+  const [h, m] = value.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+/** Часы работы и запрет прошлого — для ручной записи. */
+function timeProblem(date: string, time: string, duration: number, allowPast = false): string | null {
+  const s = readSettings(["work_start", "work_end"]);
+  const start = minutes(s.work_start || "09:00");
+  const end = minutes(s.work_end || "20:00");
+  const at = minutes(time);
+  if (at < start || at + duration > end) {
+    return `Запись вне часов работы (${s.work_start}–${s.work_end})`;
+  }
+  const when = new Date(`${date}T${time}:00`);
+  if (Number.isNaN(when.getTime())) return "Неверная дата или время";
+  if (!allowPast && when.getTime() < Date.now() - 60_000) {
+    return "Нельзя записать на прошедшее время";
+  }
+  return null;
+}
+
+function vehicleBelongsTo(clientId: number, vehicleId: number | null | undefined): boolean {
+  if (!vehicleId) return true;
+  const row = sqlite.prepare("SELECT client_id FROM vehicles WHERE id = ?").get(vehicleId) as
+    | { client_id: number }
+    | undefined;
+  return row?.client_id === clientId;
+}
+
 function overlapsColumn(
   column: "master_id" | "post",
   value: number,
@@ -39,11 +70,12 @@ function overlapsColumn(
   duration: number,
   exceptId: number | null
 ) {
+  // «Не приехал» время освобождает: окно можно занять снова.
   const row = sqlite
     .prepare(
       `SELECT b.id, b.start_at, c.name AS client_name FROM bookings b
        LEFT JOIN clients c ON c.id = b.client_id
-       WHERE b.${column} = ? AND b.status NOT IN ('canceled')
+       WHERE b.${column} = ? AND b.status NOT IN ('canceled','no_show')
          AND b.id != ?
          AND datetime(replace(b.start_at,'T',' ')) < datetime(replace(?,'T',' '), '+' || ? || ' minutes')
          AND datetime(replace(b.start_at,'T',' '), '+' || b.duration || ' minutes') > datetime(replace(?,'T',' '))
@@ -82,6 +114,15 @@ export async function createBooking(formData: FormData): Promise<Result> {
   if (!isAssignableMaster(d.master_id)) {
     return { ok: false, error: "Запись можно поставить только мастеру — выберите мастера из списка" };
   }
+  const posts = postsFromSettings();
+  if (!posts.includes(d.post)) {
+    return { ok: false, error: `Пост ${d.post} недоступен: в сервисе посты ${posts.join(", ")}` };
+  }
+  if (d.vehicle_id && !vehicleBelongsTo(d.client_id, Number(d.vehicle_id))) {
+    return { ok: false, error: "Автомобиль принадлежит другому клиенту" };
+  }
+  const timeError = timeProblem(d.date, d.time, d.duration);
+  if (timeError) return { ok: false, error: timeError };
 
   const clashMaster = overlapsColumn("master_id", d.master_id, startAt, d.duration, null);
   if (clashMaster) {
@@ -131,6 +172,15 @@ export async function updateBooking(id: number, formData: FormData): Promise<Res
   if (!isAssignableMaster(d.master_id)) {
     return { ok: false, error: "Запись можно поставить только мастеру — выберите мастера из списка" };
   }
+  const posts = postsFromSettings();
+  if (!posts.includes(d.post)) {
+    return { ok: false, error: `Пост ${d.post} недоступен: в сервисе посты ${posts.join(", ")}` };
+  }
+  if (d.vehicle_id && !vehicleBelongsTo(d.client_id, Number(d.vehicle_id))) {
+    return { ok: false, error: "Автомобиль принадлежит другому клиенту" };
+  }
+  const timeError = timeProblem(d.date, d.time, d.duration, true);
+  if (timeError) return { ok: false, error: timeError };
 
   if (d.status !== "canceled") {
     const clashMaster = overlapsColumn("master_id", d.master_id, startAt, d.duration, id);
@@ -217,7 +267,7 @@ export async function deleteBooking(id: number): Promise<Result> {
 
 /** Запись → заказ-наряд. Услуга переносится позицией, запись помечается выполненной. */
 export async function bookingToOrder(id: number) {
-  await requireUser();
+  const user = await requireStaff();
   const b = sqlite.prepare("SELECT * FROM bookings WHERE id = ?").get(id) as
     | {
         id: number;
@@ -225,15 +275,19 @@ export async function bookingToOrder(id: number) {
         vehicle_id: number | null;
         master_id: number | null;
         service_id: number | null;
+        status: string;
         comment: string | null;
       }
     | undefined;
   if (!b) return { ok: false, error: "Запись не найдена" };
+  if (!["new", "confirmed"].includes(b.status)) {
+    return { ok: false, error: "Наряд создаётся из новой или подтверждённой записи" };
+  }
 
   const existing = sqlite
-    .prepare("SELECT id FROM orders WHERE booking_id = ? AND status != 'canceled'")
-    .get(id) as { id: number } | undefined;
-  if (existing) redirect(`/orders/${existing.id}`);
+    .prepare("SELECT id, status FROM orders WHERE booking_id = ? ORDER BY id DESC LIMIT 1")
+    .get(id) as { id: number; status: string } | undefined;
+  if (existing && existing.status !== "canceled") redirect(`/orders/${existing.id}`);
 
   const number = nextOrderNumber();
   const order = db
@@ -269,6 +323,7 @@ export async function bookingToOrder(id: number) {
   }
 
   db.update(bookings).set({ status: "done" }).where(eq(bookings.id, id)).run();
+  logAction(user.id, "booking.to_order", "order", order.id, { bookingId: id });
   revalidatePath("/bookings");
   revalidatePath("/orders");
   redirect(`/orders/${order.id}`);

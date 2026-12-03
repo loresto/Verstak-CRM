@@ -55,8 +55,8 @@ export function payrollItems(masterId: number, period: string): PayrollItem[] {
        FROM order_items i
        JOIN orders o ON o.id = i.order_id
        LEFT JOIN clients c ON c.id = o.client_id
-       LEFT JOIN users u ON u.id = o.master_id
-       WHERE o.master_id = ? AND i.kind = 'service' AND i.done = 1 AND i.done_at IS NOT NULL
+       LEFT JOIN users u ON u.id = COALESCE(i.done_by, o.master_id)
+       WHERE COALESCE(i.done_by, o.master_id) = ? AND i.kind = 'service' AND i.done = 1 AND i.done_at IS NOT NULL
          AND strftime('%Y-%m', i.done_at) = ?
        ORDER BY i.done_at, i.id`
     )
@@ -70,8 +70,8 @@ export function payrollSummary(masterId: number, period: string): { amount: numb
               COALESCE(SUM(i.qty * i.price * COALESCE(i.done_percent, u.pay_percent, 0) / 100.0), 0) amount
        FROM order_items i
        JOIN orders o ON o.id = i.order_id
-       LEFT JOIN users u ON u.id = o.master_id
-       WHERE o.master_id = ? AND i.kind = 'service' AND i.done = 1 AND i.done_at IS NOT NULL
+       LEFT JOIN users u ON u.id = COALESCE(i.done_by, o.master_id)
+       WHERE COALESCE(i.done_by, o.master_id) = ? AND i.kind = 'service' AND i.done = 1 AND i.done_at IS NOT NULL
          AND strftime('%Y-%m', i.done_at) = ?`
     )
     .get(masterId, period) as { works: number; amount: number };
@@ -84,6 +84,13 @@ export function approvePayroll(masterId: number, period: string, userId: number)
   if (!sum.works) return { ok: false, error: "За этот месяц нет выполненных работ" };
   const existing = payroll(masterId, period);
   if (existing?.status === "paid") return { ok: false, error: "Месяц уже выплачен" };
+  if (existing?.status === "approved") {
+    if (Math.abs(Number(existing.amount) - sum.amount) <= 0.5) return { ok: true };
+    return {
+      ok: false,
+      error: `Месяц уже утверждён на ${existing.amount} ₽. Сначала отмените утверждение, чтобы пересчитать.`,
+    };
+  }
 
   sqlite
     .prepare(
@@ -100,7 +107,7 @@ export function approvePayroll(masterId: number, period: string, userId: number)
       `UPDATE order_items SET approved = 1, approved_at = datetime('now','localtime'), approved_by = ?
        WHERE id IN (
          SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id
-         WHERE o.master_id = ? AND i.kind = 'service' AND i.done = 1
+         WHERE COALESCE(i.done_by, o.master_id) = ? AND i.kind = 'service' AND i.done = 1
            AND strftime('%Y-%m', i.done_at) = ?
        )`
     )
@@ -133,7 +140,7 @@ export function revokePayroll(masterId: number, period: string, userId: number):
       `UPDATE order_items SET approved = 0, approved_at = NULL, approved_by = NULL
        WHERE id IN (
          SELECT i.id FROM order_items i JOIN orders o ON o.id = i.order_id
-         WHERE o.master_id = ? AND strftime('%Y-%m', i.done_at) = ?
+         WHERE COALESCE(i.done_by, o.master_id) = ? AND strftime('%Y-%m', i.done_at) = ?
        )`
     )
     .run(masterId, period);

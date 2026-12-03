@@ -8,7 +8,7 @@ export const users = sqliteTable("users", {
   login: text("login").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   name: text("name").notNull(),
-  role: text("role", { enum: ["admin", "master"] }).notNull().default("master"),
+  role: text("role", { enum: ["admin", "manager", "master"] }).notNull().default("master"),
   phone: text("phone"),
   color: text("color").notNull().default("#6366f1"),
   active: integer("active").notNull().default(1),
@@ -17,6 +17,16 @@ export const users = sqliteTable("users", {
   payPercent: real("pay_percent").notNull().default(0),
   /** MAX user_id сотрудника: по нему бот узнаёт мастера */
   maxId: text("max_id"),
+});
+
+/** Внутренние заметки смены — видны всем сотрудникам. */
+export const notes = sqliteTable("notes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  text: text("text").notNull(),
+  pinned: integer("pinned").notNull().default(0),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: text("created_at").notNull().default(created),
+  updatedAt: text("updated_at"),
 });
 
 export const sessions = sqliteTable("sessions", {
@@ -85,6 +95,24 @@ export const parts = sqliteTable("parts", {
   /** Когда по запчасти отправлен заказ поставщику */
   orderedAt: text("ordered_at"),
   active: integer("active").notNull().default(1),
+});
+
+/** Журнал движений склада: приход, списание, возврат, инвентаризация. */
+export const stockMoves = sqliteTable("stock_moves", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  partId: integer("part_id")
+    .notNull()
+    .references(() => parts.id, { onDelete: "cascade" }),
+  orderId: integer("order_id"),
+  itemId: integer("item_id"),
+  kind: text("kind", { enum: ["in", "out", "return", "inventory", "adjust"] }).notNull(),
+  qty: real("qty").notNull(),
+  stockAfter: real("stock_after").notNull(),
+  cost: real("cost"),
+  supplier: text("supplier"),
+  note: text("note"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: text("created_at").notNull().default(created),
 });
 
 export const bookings = sqliteTable("bookings", {

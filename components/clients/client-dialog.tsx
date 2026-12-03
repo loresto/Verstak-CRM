@@ -37,6 +37,7 @@ export function ClientDialog({
       setError(null);
       setOpen(false);
       toast.success(client ? "Клиент обновлён" : "Клиент добавлен");
+      if (res.warning) toast.warning(res.warning, { duration: 8000 });
       router.refresh();
       if (!client && res.id) router.push(`/clients/${res.id}`);
     });

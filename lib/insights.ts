@@ -49,21 +49,20 @@ function hhmm(minutes: number) {
 function debtInsight(): Insight | null {
   const row = sqlite
     .prepare(
-      `SELECT o.number, c.name client,
-              COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0) - o.discount - o.paid AS due
-       FROM orders o LEFT JOIN clients c ON c.id=o.client_id
-       WHERE o.status <> 'canceled'
-         AND COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0) - o.discount - o.paid > 0.5
-       ORDER BY due DESC LIMIT 3`
+      `SELECT o.number, c.name client, od.due
+       FROM orders o
+       JOIN order_due od ON od.order_id = o.id
+       LEFT JOIN clients c ON c.id=o.client_id
+       WHERE o.status <> 'canceled' AND od.due > 0.5
+       ORDER BY od.due DESC LIMIT 3`
     )
     .all() as { number: string; client: string | null; due: number }[];
   if (!row.length) return null;
   const agg = sqlite
     .prepare(
-      `SELECT COUNT(*) c, COALESCE(SUM(due),0) s FROM (
-         SELECT COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0) - o.discount - o.paid AS due
-         FROM orders o WHERE o.status <> 'canceled'
-       ) WHERE due > 0.5`
+      `SELECT COUNT(*) c, COALESCE(SUM(od.due),0) s
+       FROM orders o JOIN order_due od ON od.order_id = o.id
+       WHERE o.status <> 'canceled' AND od.due > 0.5`
     )
     .get() as { c: number; s: number };
   const total = Number(agg.s);

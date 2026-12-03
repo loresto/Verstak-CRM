@@ -13,7 +13,7 @@ import {
 import { sqlite } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
 import { listOrders } from "@/lib/queries";
-import { fmtDate, fmtTime } from "@/lib/date";
+import { fmtDate, fmtTime, todayISO } from "@/lib/date";
 import { fmtPhone, money } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { Stat } from "@/components/stat";
@@ -309,7 +309,7 @@ export default async function MePage() {
           </Card>
 
           <p className="px-1 text-[11.5px] text-muted">
-            Сводка считается на момент открытия · {fmtDate(new Date().toISOString().slice(0, 10))}
+            Сводка считается на момент открытия · {fmtDate(todayISO())}
           </p>
         </div>
       </div>

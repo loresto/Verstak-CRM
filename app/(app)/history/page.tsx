@@ -22,7 +22,7 @@ export default async function HistoryPage({
 }) {
   const me = await currentUser();
   if (!me) redirect("/login");
-  if (me.role !== "admin") redirect("/work");
+  if (me.role === "master") redirect("/work");
 
   const sp = await searchParams;
   const userId = Number(sp.user) || undefined;

@@ -47,6 +47,12 @@ export function WorkBoard({ orders, canSeeAll }: { orders: OrderFull[]; canSeeAl
   }
 
   function all(order: OrderFull) {
+    const left = order.items.filter((i) => !done[i.id]).length;
+    if (left === 0) {
+      toast("Все позиции уже отмечены");
+      return;
+    }
+    if (!confirm(`Отметить выполненными ${left} поз.? Уже отмеченные работы не изменятся.`)) return;
     setDone((prev) => {
       const map = { ...prev };
       for (const i of order.items) map[i.id] = true;
@@ -79,9 +85,15 @@ export function WorkBoard({ orders, canSeeAll }: { orders: OrderFull[]; canSeeAl
       {orders.map((o) => {
         const total = o.items.length;
         const doneCount = o.items.filter((i) => done[i.id]).length;
-        const progress = total ? Math.round((doneCount / total) * 100) : 0;
-        const finished = progress === 100 && total > 0;
-        const remaining = total - doneCount;
+        const works = o.items.filter((i) => i.kind === "service");
+        const parts = o.items.filter((i) => i.kind === "part");
+        const worksDone = works.filter((i) => done[i.id]).length;
+        const partsDone = parts.filter((i) => done[i.id]).length;
+        // Процент — только по работам: запчасти мастер не «выполняет», он их берёт со склада.
+        const progress = works.length ? Math.round((worksDone / works.length) * 100) : 0;
+        const worksLeft = works.length - worksDone;
+        const partsLeft = parts.length - partsDone;
+        const finished = total > 0 && doneCount === total;
 
         return (
           <div key={o.id} className="overflow-hidden rounded-xl border border-line bg-surface card-shadow">
@@ -107,7 +119,8 @@ export function WorkBoard({ orders, canSeeAll }: { orders: OrderFull[]; canSeeAl
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <span className="shrink-0 text-[11px] font-medium tabular-nums">
-                  {doneCount} из {total}
+                  работы {worksDone}/{works.length}
+                  {parts.length ? ` · запчасти ${partsDone}/${parts.length}` : ""}
                 </span>
                 <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-sunken">
                   <div
@@ -122,7 +135,7 @@ export function WorkBoard({ orders, canSeeAll }: { orders: OrderFull[]; canSeeAl
             </div>
 
             <div className="divide-y divide-line">
-              {o.items.map((i) => {
+              {works.map((i) => {
                 const isDone = Boolean(done[i.id]);
                 const isBusy = Boolean(busy[i.id]);
 
@@ -152,7 +165,7 @@ export function WorkBoard({ orders, canSeeAll }: { orders: OrderFull[]; canSeeAl
                         {i.name}
                       </span>
                       <span className="mt-0.5 block text-[11px] text-muted">
-                        {i.kind === "part" ? "запчасть" : "работа"} · {i.qty} × {money(i.price)}
+                        работа · {i.qty} × {money(i.price)}
                         {isDone && i.done_at ? ` · ${i.done_at.slice(11, 16)}` : ""}
                       </span>
                     </span>
@@ -164,11 +177,52 @@ export function WorkBoard({ orders, canSeeAll }: { orders: OrderFull[]; canSeeAl
               })}
             </div>
 
+            {parts.length ? (
+              <div className="border-t border-line">
+                <p className="bg-surface-sunken px-4 py-2 text-[11px] font-medium text-muted">
+                  Запчасти по наряду · отметка списывает остаток со склада
+                </p>
+                <div className="divide-y divide-line">
+                  {parts.map((i) => {
+                    const isDone = Boolean(done[i.id]);
+                    const isBusy = Boolean(busy[i.id]);
+                    return (
+                      <button
+                        key={i.id}
+                        type="button"
+                        onClick={() => toggle(i.id)}
+                        aria-pressed={isDone}
+                        className="flex min-h-[48px] w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-hover active:bg-surface-muted"
+                      >
+                        <span
+                          className={`grid size-5 shrink-0 place-items-center rounded-md border-2 transition-colors ${
+                            isDone
+                              ? "border-info bg-info text-white"
+                              : "border-line-strong text-transparent"
+                          } ${isBusy ? "opacity-60" : ""}`}
+                        >
+                          <Check className="size-3" strokeWidth={3} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`block text-[12.5px] leading-snug ${isDone ? "text-muted" : "font-medium"}`}>
+                            {i.name}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-muted">
+                            {isDone ? "выдано · списано со склада" : "не выдано"} · {i.qty} × {money(i.price)}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <span className="text-[11px] text-muted">
-                {remaining > 0
-                  ? `Осталось ${remaining} — администратор видит прогресс сразу`
-                  : "Все работы отмечены"}
+                {worksLeft || partsLeft
+                  ? `Осталось: работы ${worksLeft} · запчасти ${partsLeft}`
+                  : "Все работы отмечены, запчасти выданы"}
               </span>
               {!finished ? (
                 <Button size="sm" variant="secondary" onClick={() => all(o)}>

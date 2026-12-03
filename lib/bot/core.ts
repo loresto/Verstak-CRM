@@ -4,7 +4,7 @@ import { askAI, type ChatMessage } from "@/lib/ai";
 import { maxSend, maxAnswerCallback, maxGetMessage, type MaxButton, type MaxUpdate } from "@/lib/max";
 import { payButtons, sbpPayment } from "@/lib/pay";
 import { saveRating } from "@/lib/reminders";
-import { fmtDate, fmtTime } from "@/lib/date";
+import { fmtDate, fmtTime, todayISO } from "@/lib/date";
 import { fmtPhone, money } from "@/lib/utils";
 import { ensureClientToken } from "@/lib/cabinet";
 import { bookingActionRows, bookingFlow, startMoveFromButton, upcomingActionRows } from "@/lib/bot/bookings";
@@ -596,7 +596,7 @@ async function handleCallback(update: MaxUpdate): Promise<void> {
           "Оплатить можно по кнопке ниже — перевод через СБП. Если оплата уже прошла — просто проигнорируйте сообщение.",
         {
           kind: "debt-reminder",
-          dedupeKey: `debt-reminder:${orderId}:${new Date().toISOString().slice(0, 10)}`,
+          dedupeKey: `debt-reminder:${orderId}:${todayISO()}`,
           buttons: payButtons(Math.max(0, Number(o.due))),
         }
       );

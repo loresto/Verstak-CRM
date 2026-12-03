@@ -24,6 +24,7 @@ import {
   History,
   Sun,
   Gauge,
+  StickyNote,
   LayoutGrid,
   User,
   X,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
+import { ROLES } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
 import { logoutAction } from "@/app/(app)/actions";
 
@@ -41,6 +43,8 @@ type NavItem = {
   shortLabel?: string;
   icon: typeof LayoutDashboard;
   adminOnly?: boolean;
+  /** Раздел доступен и приёмщику, хотя настройки и деньги владельца — нет. */
+  managerOk?: boolean;
   masterLabel?: string;
 };
 
@@ -51,11 +55,12 @@ const items: NavItem[] = [
   { href: "/orders", label: "Заказ-наряды", shortLabel: "Наряды", icon: ClipboardList },
   { href: "/work", label: "Выполнение работ", shortLabel: "Работы", icon: ListChecks },
   { href: "/shift", label: "Смена", shortLabel: "Смена", icon: Sun },
+  { href: "/notes", label: "Заметки", shortLabel: "Заметки", icon: StickyNote },
   { href: "/clients", label: "Клиенты", icon: Users },
   { href: "/catalog", label: "Работы и запчасти", shortLabel: "Каталог", icon: Wrench },
-  { href: "/maintenance", label: "ТО и напоминания", shortLabel: "ТО", icon: Gauge, adminOnly: true },
-  { href: "/load", label: "Загрузка постов", shortLabel: "Загрузка", icon: Activity, adminOnly: true },
-  { href: "/cash", label: "Касса", icon: Banknote, adminOnly: true },
+  { href: "/maintenance", label: "ТО и напоминания", shortLabel: "ТО", icon: Gauge, adminOnly: true, managerOk: true },
+  { href: "/load", label: "Загрузка постов", shortLabel: "Загрузка", icon: Activity, adminOnly: true, managerOk: true },
+  { href: "/cash", label: "Касса", icon: Banknote, adminOnly: true, managerOk: true },
   { href: "/documents", label: "Документы", icon: FileText },
   { href: "/assistant", label: "ИИ-ассистент", shortLabel: "ИИ", icon: Sparkles, adminOnly: true },
   { href: "/bot", label: "MAX-бот", shortLabel: "Бот", icon: Bot, adminOnly: true },
@@ -68,11 +73,16 @@ const items: NavItem[] = [
 ];
 
 function visibleItems(role: SessionUser["role"]): NavItem[] {
-  const list = items.filter((i) => !i.adminOnly || role === "admin");
-  // Мастер начинает день с личного кабинета, дальше — выполнение работ.
+  // Меню строится из прав: приёмщик ведёт записи, наряды, клиентов и кассу,
+  // а настройки, зарплата, прибыль и службы остаются у администратора.
+  const list = items.filter(
+    (i) => !i.adminOnly || role === "admin" || (role === "manager" && i.managerOk)
+  );
   if (role === "master") {
+    // Мастеру — только свои наряды и записи, без чужих клиентов и прайса.
+    const own = new Set(["/me", "/work", "/shift", "/bookings", "/orders", "/notes", "/settings"]);
     const rank = (href: string) => (href === "/me" ? 0 : href === "/work" ? 1 : 2);
-    return [...list].sort((a, b) => rank(a.href) - rank(b.href));
+    return list.filter((i) => own.has(i.href)).sort((a, b) => rank(a.href) - rank(b.href));
   }
   return list;
 }
@@ -118,9 +128,7 @@ export function Sidebar({ user, org }: { user: SessionUser; org: string }) {
           <Avatar name={user.name} size={32} />
           <div className="min-w-0 flex-1 leading-tight">
             <p className="truncate text-[12.5px] font-medium">{user.name}</p>
-            <p className="text-[11px] text-muted">
-              {user.role === "admin" ? "Администратор" : "Мастер"}
-            </p>
+            <p className="text-[11px] text-muted">{ROLES[user.role] || user.role}</p>
           </div>
           <form action={logoutAction}>
             <button
@@ -137,9 +145,17 @@ export function Sidebar({ user, org }: { user: SessionUser; org: string }) {
   );
 }
 
+const DRAWER_GROUPS = [
+  { label: "Деньги", hrefs: ["/cash", "/salary", "/profit", "/documents"] },
+  { label: "Клиенты", hrefs: ["/clients", "/maintenance", "/broadcast"] },
+  { label: "Бот и ИИ", hrefs: ["/bot", "/assistant"] },
+  { label: "Система", hrefs: ["/catalog", "/load", "/history", "/services", "/settings"] },
+];
+
 const MOBILE_ORDER: Record<SessionUser["role"], string[]> = {
   // Мастеру в первую очередь нужны отметки работ и смена, админу — записи и клиенты.
   master: ["/work", "/shift", "/me", "/bookings", "/orders"],
+  manager: ["/bookings", "/orders", "/clients", "/cash", "/documents"],
   admin: ["/", "/bookings", "/orders", "/work", "/clients"],
 };
 
@@ -245,6 +261,12 @@ export function MobileNav({ user, counts }: { user: SessionUser; counts: NavCoun
   const isOn = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/");
   const restActive = rest.some((i) => isOn(i.href));
+  // Шторка «Ещё» — по смыслу, а не одним полотном из 15 плиток.
+  const known = new Set(DRAWER_GROUPS.flatMap((g) => g.hrefs));
+  const grouped = [
+    ...DRAWER_GROUPS.map((g) => ({ label: g.label, items: rest.filter((i) => g.hrefs.includes(i.href)) })),
+    { label: "Прочее", items: rest.filter((i) => !known.has(i.href)) },
+  ].filter((g) => g.items.length > 0);
 
   return (
     <>
@@ -276,26 +298,35 @@ export function MobileNav({ user, counts }: { user: SessionUser; counts: NavCoun
                 <span className="sr-only">Закрыть</span>
               </button>
             </div>
-            <div className="grid grid-cols-3 gap-1 p-2">
-              {rest.map(({ href, label, masterLabel, icon: Icon }) => {
-                const on = isOn(href);
-                return (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={close}
-                    className={cn(
-                      "flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-2.5 text-center transition",
-                      on ? "bg-brand-soft text-brand" : "text-muted hover:bg-surface-muted"
-                    )}
-                  >
-                    <Icon className={cn("size-5 shrink-0", on ? "text-brand" : "text-muted-soft")} />
-                    <span className="text-[11px] leading-tight">
-                      {user.role === "master" && masterLabel ? masterLabel : label}
-                    </span>
-                  </Link>
-                );
-              })}
+            <div className="px-2 pb-1">
+              {grouped.map((g) => (
+                <div key={g.label} className="mb-2 last:mb-0">
+                  <p className="px-1 pb-1 pt-1 text-[10.5px] font-medium uppercase tracking-wide text-muted-soft">
+                    {g.label}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {g.items.map(({ href, label, masterLabel, icon: Icon }) => {
+                      const on = isOn(href);
+                      return (
+                        <Link
+                          key={href}
+                          href={href}
+                          onClick={close}
+                          className={cn(
+                            "flex h-10 min-w-0 items-center gap-2 rounded-lg border px-2.5 text-[12.5px] transition",
+                            on
+                              ? "border-brand/25 bg-brand-soft font-medium text-brand"
+                              : "border-line/70 text-ink hover:bg-surface-muted"
+                          )}
+                        >
+                          <Icon className={cn("size-4 shrink-0", on ? "text-brand" : "text-muted-soft")} />
+                          <span className="truncate">{user.role === "master" && masterLabel ? masterLabel : label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
             <form action={logoutAction} className="px-2 pb-1">
               <button

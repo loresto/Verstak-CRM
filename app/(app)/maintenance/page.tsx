@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function MaintenancePage() {
   const me = await currentUser();
   if (!me) redirect("/login");
-  if (me.role !== "admin") redirect("/work");
+  if (me.role === "master") redirect("/work");
 
   const rows = maintenanceList();
   const limits = maintenanceLimits();

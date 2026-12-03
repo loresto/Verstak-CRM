@@ -8,7 +8,7 @@ import { readSettings } from "@/lib/settings";
 import { debts as debtRows, revenueMonth, revenueToday } from "@/lib/payments";
 import { lowStock } from "@/lib/stock";
 import { waitingCount } from "@/lib/waitlist";
-import { fmtDate, fmtTime } from "@/lib/date";
+import { fmtDate, fmtTime, todayISO } from "@/lib/date";
 import { fmtPhone, money } from "@/lib/utils";
 import type { MaxButton } from "@/lib/max";
 
@@ -309,7 +309,7 @@ export function adminText(section: string): string {
   }
   if (section === "m_money") return [revenue(), "", debts()].join("\n");
 
-  const date = fmtDate(new Date().toISOString().slice(0, 10));
+  const date = fmtDate(todayISO());
   return [
     `Админ-меню · ${date}`,
     "",

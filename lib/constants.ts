@@ -55,7 +55,12 @@ export const ITEM_APPROVALS = {
 
 export type ItemApproval = keyof typeof ITEM_APPROVALS;
 
-export const ROLES = { admin: "Администратор", master: "Мастер" } as const;
+export const ROLES = { admin: "Администратор", manager: "Приёмщик", master: "Мастер" } as const;
+export const ROLE_LIST = [
+  { value: "admin", label: ROLES.admin },
+  { value: "manager", label: ROLES.manager },
+  { value: "master", label: ROLES.master },
+] as const;
 
 /** Аудитории рассылки: только клиенты с привязкой к MAX-боту. */
 export const BROADCAST_KINDS = [

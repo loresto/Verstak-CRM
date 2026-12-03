@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { BookingCalendar } from "@/components/bookings/calendar";
 import { BookingBoard } from "@/components/bookings/board";
 import { currentUser } from "@/lib/auth";
+import { postsFromSettings } from "@/lib/slots";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,8 @@ export default async function BookingsPage({
   const anchorDate = fromIsoDate(sp.date, new Date());
   const anchor = isoDate(anchorDate);
   const masterId = Number(sp.master) || undefined;
-  const post = Number(sp.post) === 2 ? 2 : undefined;
+  const posts = postsFromSettings();
+  const post = posts.includes(Number(sp.post)) ? Number(sp.post) : undefined;
 
   const weekStart = startOfWeek(anchorDate);
   const from =
@@ -76,6 +78,27 @@ export default async function BookingsPage({
         </Badge>
       </PageHeader>
 
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        {[
+          { key: "week", label: "Неделя" },
+          { key: "day", label: "День" },
+          { key: "board", label: "Доска" },
+        ].map((v) => (
+          <Link
+            key={v.key}
+            href={`/bookings?view=${v.key}&date=${anchor}${masterId ? `&master=${masterId}` : ""}${post ? `&post=${post}` : ""}`}
+            className={cn(
+              "inline-flex h-8 items-center rounded-lg px-3 text-[12px] transition-colors",
+              view === v.key
+                ? "bg-brand text-white shadow-sm"
+                : "border border-line bg-surface text-muted hover:text-ink"
+            )}
+          >
+            {v.label}
+          </Link>
+        ))}
+      </div>
+
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Link            href={`/bookings?view=${view}&date=${anchor}${post ? `&post=${post}` : ""}`}
             className={cn(
@@ -85,7 +108,7 @@ export default async function BookingsPage({
         >
           <Users className="size-3.5" /> Все мастера
         </Link>
-        {[1, 2].map((p) => (
+        {posts.map((p) => (
           <Link
             key={p}
             href={`/bookings?view=${view}&date=${anchor}${masterId ? `&master=${masterId}` : ""}${post === p ? "" : `&post=${p}`}`}

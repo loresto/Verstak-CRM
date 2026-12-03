@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Empty } from "@/components/empty";
 import { ServiceDialog, PartDialog } from "@/components/catalog/catalog-dialogs";
 import { PartOrderButton } from "@/components/catalog/part-order-button";
+import { PartStockDialog } from "@/components/catalog/part-stock";
 import { subcategoriesOf } from "@/lib/catalog";
 import { currentUser } from "@/lib/auth";
 import { money } from "@/lib/utils";
@@ -19,12 +20,26 @@ export const dynamic = "force-dynamic";
 export default async function CatalogPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; q?: string; active?: string }>;
 }) {
   const sp = await searchParams;
   const tab = sp.tab === "parts" ? "parts" : "services";
-  const services = listServices(false);
-  const parts = listParts(false);
+  const q = (sp.q || "").trim().toLowerCase();
+  const activeOnly = sp.active === "1";
+  const match = (row: {
+    name: string;
+    active: number;
+    category?: string;
+    subcategory?: string;
+    sku?: string | null;
+  }) =>
+    (!activeOnly || row.active) &&
+    (!q ||
+      `${row.name} ${row.category ?? ""} ${row.subcategory ?? ""} ${row.sku ?? ""}`
+        .toLowerCase()
+        .includes(q));
+  const services = listServices(false).filter(match);
+  const parts = listParts(false).filter(match);
   const user = await currentUser();
   const isAdmin = user?.role === "admin";
 
@@ -39,6 +54,28 @@ export default async function CatalogPage({
       >
         {isAdmin ? tab === "parts" ? <PartDialog /> : <ServiceDialog subcategories={allSubs} /> : null}
       </PageHeader>
+
+      <form method="get" action="/catalog" className="mb-3 flex flex-wrap items-center gap-2">
+        {tab === "parts" ? <input type="hidden" name="tab" value="parts" /> : null}
+        <input
+          name="q"
+          defaultValue={sp.q || ""}
+          placeholder={tab === "parts" ? "Поиск: название, артикул" : "Поиск по работам и категориям"}
+          className="h-9 min-w-[200px] flex-1 rounded-lg border border-line bg-surface px-3 text-[13px] outline-none focus:border-brand"
+        />
+        <label className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-[12px] text-muted">
+          <input type="checkbox" name="active" value="1" defaultChecked={activeOnly} />
+          Только активные
+        </label>
+        <button type="submit" className="h-9 rounded-lg bg-brand px-3 text-[12.5px] font-medium text-white">
+          Найти
+        </button>
+        {q || activeOnly ? (
+          <Link href={tab === "parts" ? "/catalog?tab=parts" : "/catalog"} className="text-[12px] text-muted hover:text-ink">
+            Сбросить
+          </Link>
+        ) : null}
+      </form>
 
       <div className="mb-3 flex gap-1.5">
         {[
@@ -158,6 +195,11 @@ export default async function CatalogPage({
                     <td className="whitespace-nowrap text-right">
                       {isAdmin && p.min_qty > 0 && p.stock <= p.min_qty ? (
                         <span className="mr-2"><PartOrderButton partId={p.id} ordered={Boolean(p.ordered_at)} /></span>
+                      ) : null}
+                      {isAdmin ? (
+                        <span className="mr-2 inline-block align-middle">
+                          <PartStockDialog part={{ id: p.id, name: p.name, stock: p.stock, minQty: p.min_qty, supplier: p.supplier }} />
+                        </span>
                       ) : null}
                       {isAdmin ? <PartDialog part={{ ...p, minQty: p.min_qty, supplier: p.supplier }} /> : null}
                     </td>

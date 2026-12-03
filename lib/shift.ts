@@ -39,6 +39,11 @@ export function shiftReport(date?: string): ShiftReport {
      WHERE status = 'closed' AND date(closed_at) = ?`,
     day
   );
+  // Выручка — только фактические поступления: тот же источник, что и в кассе.
+  const cash = one<{ c: number; sum: number }>(
+    "SELECT COUNT(*) c, COALESCE(SUM(amount),0) sum FROM payments WHERE date(created_at) = ?",
+    day
+  );
   const created = one<{ c: number }>(
     "SELECT COUNT(*) c FROM orders WHERE date(created_at) = ?",
     day
@@ -47,10 +52,9 @@ export function shiftReport(date?: string): ShiftReport {
   const byPayment = (
     sqlite
       .prepare(
-        `SELECT COALESCE(NULLIF(payment,''),'') AS method, COUNT(*) AS count,
-                COALESCE(SUM(paid),0) AS amount
-         FROM orders WHERE status = 'closed' AND date(closed_at) = ?
-         GROUP BY COALESCE(NULLIF(payment,''),'') ORDER BY amount DESC`
+        `SELECT method, COUNT(*) AS count, COALESCE(SUM(amount),0) AS amount
+         FROM payments WHERE date(created_at) = ?
+         GROUP BY method ORDER BY amount DESC`
       )
       .all(day) as { method: string; count: number; amount: number }[]
   ).map((r) => ({
@@ -60,26 +64,20 @@ export function shiftReport(date?: string): ShiftReport {
 
   const unpaid = sqlite
     .prepare(
-      `SELECT o.id, o.number, o.status, c.name AS client_name, v.plate,
-              COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0)
-                - o.discount - o.paid AS due
+      `SELECT o.id, o.number, o.status, c.name AS client_name, v.plate, od.due
        FROM orders o
+       JOIN order_due od ON od.order_id = o.id
        LEFT JOIN clients c ON c.id = o.client_id
        LEFT JOIN vehicles v ON v.id = o.vehicle_id
-       WHERE o.status NOT IN ('canceled')
-         AND COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0)
-             - o.discount - o.paid > 0.5
+       WHERE o.status NOT IN ('canceled') AND od.due > 0.5
        ORDER BY o.id DESC LIMIT 30`
     )
     .all() as ShiftReport["unpaid"];
 
   const unpaidTotals = one<{ c: number; sum: number }>(
-    `SELECT COUNT(*) c, COALESCE(SUM(
-        COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0)
-          - o.discount - o.paid),0) sum
-     FROM orders o WHERE o.status NOT IN ('canceled')
-       AND COALESCE((SELECT SUM(i.qty*i.price) FROM order_items i WHERE i.order_id=o.id),0)
-           - o.discount - o.paid > 0.5`
+    `SELECT COUNT(*) c, COALESCE(SUM(od.due),0) sum
+     FROM orders o JOIN order_due od ON od.order_id = o.id
+     WHERE o.status NOT IN ('canceled') AND od.due > 0.5`
   );
 
   const salaries = sqlite
@@ -88,9 +86,9 @@ export function shiftReport(date?: string): ShiftReport {
               COALESCE(SUM(i.qty * i.price * COALESCE(i.done_percent, u.pay_percent, 0) / 100.0),0) AS amount
        FROM order_items i
        JOIN orders o ON o.id = i.order_id
-       LEFT JOIN users u ON u.id = o.master_id
+       LEFT JOIN users u ON u.id = COALESCE(i.done_by, o.master_id)
        WHERE i.done = 1 AND i.kind = 'service' AND date(i.done_at) = ? AND o.status <> 'canceled'
-       GROUP BY o.master_id, u.name
+       GROUP BY COALESCE(i.done_by, o.master_id), u.name
        ORDER BY amount DESC`
     )
     .all(day) as { name: string; items: number; amount: number }[];
@@ -111,7 +109,7 @@ export function shiftReport(date?: string): ShiftReport {
     )
     .get(day) as { count: number; avg: number };
 
-  const revenue = Number(closed.sum) || 0;
+  const revenue = Number(cash.sum) || 0;
   return {
     date: day,
     closedCount: closed.c,

@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import { db, sessions, users } from "@/lib/db";
 
 export const SESSION_COOKIE = "crm3_session";
@@ -13,8 +13,13 @@ export type SessionUser = {
   id: number;
   name: string;
   login: string;
-  role: "admin" | "master";
+  role: "admin" | "manager" | "master";
 };
+
+/** Приёмщик и администратор ведут операции; настройки и деньги владельца — только admin. */
+export function canManage(role: SessionUser["role"] | string): boolean {
+  return role === "admin" || role === "manager";
+}
 
 export async function verifyLogin(login: string, password: string) {
   const row = db
@@ -28,6 +33,8 @@ export async function verifyLogin(login: string, password: string) {
 }
 
 export async function createSession(userId: number) {
+  // Просроченные сессии не храним: вход заодно подчищает таблицу.
+  db.delete(sessions).where(lt(sessions.expiresAt, Date.now())).run();
   const token = crypto.randomBytes(32).toString("hex");
   db.insert(sessions)
     .values({ token, userId, expiresAt: Date.now() + WEEK * 1000 })
@@ -76,7 +83,26 @@ export async function requireUser(): Promise<SessionUser> {
   return user;
 }
 
+/** Действие только для администратора: проверка на сервере, а не в меню. */
+export async function requireAdmin(): Promise<SessionUser> {
+  const user = await requireUser();
+  if (user.role !== "admin") throw new Error("FORBIDDEN");
+  return user;
+}
+
+/** Действие администратора или приёмщика: записи, клиенты, наряды, касса. */
+export async function requireStaff(): Promise<SessionUser> {
+  const user = await requireUser();
+  if (!canManage(user.role)) throw new Error("FORBIDDEN");
+  return user;
+}
+
 export async function isAdmin() {
   const user = await currentUser();
   return user?.role === "admin";
+}
+
+export async function isStaff() {
+  const user = await currentUser();
+  return canManage(user?.role ?? "");
 }

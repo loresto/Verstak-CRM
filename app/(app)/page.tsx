@@ -37,6 +37,7 @@ export default async function DashboardPage() {
   if (user?.role === "master") redirect("/work");
   const d = dashboard();
   const maxBar = Math.max(1, ...d.week.map((w) => w.total));
+  const weekTotal = d.week.reduce((s, w) => s + Number(w.total || 0), 0);
   const firstName = (user?.name || "").split(" ")[0];
 
   return (
@@ -64,7 +65,6 @@ export default async function DashboardPage() {
         <Stat
           label="Активные наряды"
           value={String(d.activeOrders)}
-          hint={`${d.recent.filter((o) => o.status !== "closed").length} в списке последних`}
           icon={ClipboardList}
           accent="brand"
         />
@@ -132,6 +132,11 @@ export default async function DashboardPage() {
               <h2 className="text-[15px] font-semibold">Выручка за неделю</h2>
               <span className="text-[12px] text-muted">по оплатам</span>
             </div>
+            {weekTotal === 0 ? (
+              <p className="mt-4 rounded-lg bg-surface-hover px-3 py-4 text-[12px] text-muted">
+                За последние 7 дней оплат не было — график появится после первого платежа.
+              </p>
+            ) : (
             <div className="mt-4 flex h-24 items-end gap-1.5">
               {d.week.map((w, i) => {
                 const day = new Date(w.day + "T00:00:00");
@@ -152,6 +157,7 @@ export default async function DashboardPage() {
                 );
               })}
             </div>
+            )}
           </Card>
 
           <Card className="p-5">
@@ -221,9 +227,6 @@ export default async function DashboardPage() {
         </div>
       </Card>
 
-      <p className="pb-2 text-center text-[11.5px] text-muted">
-        {d.newClientsMonth} новых клиентов в этом месяце
-      </p>
       <span className="sr-only">
         <Users />
       </span>

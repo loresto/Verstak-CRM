@@ -37,7 +37,7 @@ export default async function OrdersPage({
     <div>
       <PageHeader
         title="Заказ-наряды"
-        subtitle={`${rows.length} нарядов · ${money(total)} · долг ${money(debt)}`}
+        subtitle={`${rows.length} нарядов · итоги по фильтру: ${money(total)} · долг ${money(debt)}`}
       >
         <Button asChild size="sm">
           <Link href="/orders/new">
@@ -112,12 +112,16 @@ export default async function OrdersPage({
                     ) : null}
                   </td>
                   <td>
-                    <p className="text-[13px] font-medium">{o.client_name || "—"}</p>
-                    <p className="text-[11px] text-muted">{o.client_phone || ""}</p>
+                    <Link href={`/orders/${o.id}`} className="block hover:text-brand">
+                      <p className="text-[13px] font-medium">{o.client_name || "—"}</p>
+                      <p className="text-[11px] text-muted">{o.client_phone || ""}</p>
+                    </Link>
                   </td>
                   <td>
-                    <p className="font-mono text-[11.5px]">{o.plate || "—"}</p>
-                    <p className="text-[11px] text-muted">{[o.make, o.model].filter(Boolean).join(" ")}</p>
+                    <Link href={`/orders/${o.id}`} className="block hover:text-brand">
+                      <p className="font-mono text-[11.5px]">{o.plate || "—"}</p>
+                      <p className="text-[11px] text-muted">{[o.make, o.model].filter(Boolean).join(" ")}</p>
+                    </Link>
                   </td>
                   <td className="text-[12.5px] text-muted">{o.master_name?.split(" ")[0] || "—"}</td>
                   <td><OrderStatusBadge status={o.status} /></td>

@@ -121,9 +121,10 @@ export function cabinetByToken(token: string): Cabinet | null {
   const orders = sqlite
     .prepare(
       `SELECT o.id, o.number, o.status, o.created_at, o.closed_at, v.plate,
-              COALESCE((SELECT SUM(qty*price) FROM order_items i WHERE i.order_id = o.id),0) - o.discount AS total,
-              o.paid
-       FROM orders o LEFT JOIN vehicles v ON v.id = o.vehicle_id
+              od.total, o.paid
+       FROM orders o
+       JOIN order_due od ON od.order_id = o.id
+       LEFT JOIN vehicles v ON v.id = o.vehicle_id
        WHERE o.client_id = ? ORDER BY o.id DESC LIMIT 20`
     )
     .all(client.id) as CabinetOrder[];
@@ -136,8 +137,17 @@ export function cabinetByToken(token: string): Cabinet | null {
     )
     .all(client.id) as CabinetDoc[];
 
-  const debt = orders.reduce((sum, o) => sum + Math.max(0, o.total - o.paid), 0);
-  const paidTotal = orders.reduce((sum, o) => sum + o.paid, 0);
+  // Долг и оплачено считаются по всем нарядам, без лимита списка и без отменённых.
+  const totals = sqlite
+    .prepare(
+      `SELECT COALESCE(SUM(CASE WHEN o.status <> 'canceled' THEN od.total ELSE 0 END),0) billed,
+              COALESCE(SUM(CASE WHEN o.status <> 'canceled' THEN o.paid ELSE 0 END),0) paid
+       FROM orders o JOIN order_due od ON od.order_id = o.id
+       WHERE o.client_id = ?`
+    )
+    .get(client.id) as { billed: number; paid: number };
+  const debt = Math.max(0, Number(totals.billed || 0) - Number(totals.paid || 0));
+  const paidTotal = Number(totals.paid || 0);
 
   return { client, cars, bookings, orders, docs, debt, paidTotal };
 }

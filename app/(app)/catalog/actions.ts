@@ -7,6 +7,7 @@ import { db, parts, services, sqlite } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { logAction } from "@/lib/audit";
 import { notifyAdminMax } from "@/lib/notify";
+import { inventoryPart, receivePart, setPartStock, stockMoves, type StockMove } from "@/lib/stock";
 import type { Result } from "@/app/(app)/clients/actions";
 
 const serviceSchema = z.object({
@@ -75,11 +76,66 @@ export async function savePart(id: number | null, formData: FormData): Promise<R
     supplier: v.supplier || null,
     active: v.active ? 1 : 0,
   };
-  if (id) db.update(parts).set(values).where(eq(parts.id, id)).run();
-  else db.insert(parts).values(values).run();
+  if (id) {
+    const before = sqlite.prepare("SELECT stock FROM parts WHERE id = ?").get(id) as
+      | { stock: number }
+      | undefined;
+    // Остаток в карточке — ручная правка, она тоже попадает в журнал движений.
+    db.update(parts).set({ ...values, stock: before?.stock ?? values.stock }).where(eq(parts.id, id)).run();
+    if (before && Number(before.stock) !== Number(values.stock)) {
+      setPartStock(id, values.stock, user.id);
+    }
+  } else {
+    const created = db.insert(parts).values(values).returning({ id: parts.id }).get();
+    if (values.stock > 0) {
+      changeStockOnCreate(created.id, values.stock, user.id);
+    }
+  }
   logAction(user.id, id ? "part.update" : "part.create", "part", id ?? undefined);
   revalidatePath("/catalog");
   return { ok: true, id: id ?? undefined };
+}
+
+/** Первый остаток новой запчасти — тоже приход, чтобы журнал сходился с сальдо. */
+function changeStockOnCreate(partId: number, qty: number, userId: number) {
+  sqlite.prepare("UPDATE parts SET stock = 0 WHERE id = ?").run(partId);
+  receivePart(partId, qty, { note: "Начальный остаток", userId });
+}
+
+/** Принять поставку по запчасти: количество, закупочная цена, поставщик. */
+export async function receivePartStock(partId: number, formData: FormData): Promise<Result> {
+  const user = await requireUser();
+  if (user.role !== "admin") return { ok: false, error: "Склад принимает администратор" };
+  const qty = Number(formData.get("qty"));
+  const cost = Number(formData.get("cost")) || null;
+  const supplier = String(formData.get("supplier") || "").trim() || null;
+  const note = String(formData.get("note") || "").trim() || null;
+  if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: "Укажите количество больше нуля" };
+  const part = receivePart(partId, qty, { cost, supplier, note, userId: user.id });
+  if (!part) return { ok: false, error: "Запчасть не найдена" };
+  logAction(user.id, "part.receive", "part", partId, { qty, stock: part.stock });
+  revalidatePath("/catalog");
+  return { ok: true, id: partId };
+}
+
+/** Инвентаризация: фактический остаток, расхождение остаётся в журнале. */
+export async function inventoryPartStock(partId: number, formData: FormData): Promise<Result> {
+  const user = await requireUser();
+  if (user.role !== "admin") return { ok: false, error: "Инвентаризацию делает администратор" };
+  const fact = Number(formData.get("fact"));
+  const note = String(formData.get("note") || "").trim() || null;
+  if (!Number.isFinite(fact) || fact < 0) return { ok: false, error: "Укажите фактический остаток" };
+  const part = inventoryPart(partId, fact, { note, userId: user.id });
+  if (!part) return { ok: false, error: "Запчасть не найдена" };
+  logAction(user.id, "part.inventory", "part", partId, { fact, stock: part.stock });
+  revalidatePath("/catalog");
+  return { ok: true, id: partId };
+}
+
+/** История движений по запчасти для карточки склада. */
+export async function partHistory(partId: number): Promise<StockMove[]> {
+  await requireUser();
+  return stockMoves(partId, 12);
 }
 
 /** Отметить, что запчасть заказана у поставщика, и напомнить администратору. */

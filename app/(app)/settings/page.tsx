@@ -21,6 +21,7 @@ import { fmtPhone, money } from "@/lib/utils";
 import { fmtDateTime } from "@/lib/date";
 import {
   changeMyPassword,
+  signOutEverywhere,
   saveAI,
   saveBotExtras,
   saveHours,
@@ -29,6 +30,7 @@ import {
   savePrint,
   savePublic,
   saveRequisites,
+  saveServiceLimits,
 } from "./actions";
 import { lanUrls, portFromHost } from "@/lib/lan";
 import { printAgentOnline } from "@/lib/print";
@@ -36,16 +38,22 @@ import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
+// Четыре группы вместо восьми свалок: старые ссылки ?tab=... продолжают работать.
 const TABS = [
-  { key: "general", label: "Организация" },
-  { key: "requisites", label: "Реквизиты" },
-  { key: "team", label: "Команда" },
-  { key: "ai", label: "ИИ и бот" },
-  { key: "botplus", label: "Бот и отзывы" },
-  { key: "salary", label: "Зарплата" },
-  { key: "security", label: "Безопасность" },
+  { key: "service", label: "Сервис" },
+  { key: "money", label: "Деньги и документы" },
+  { key: "people", label: "Люди и доступ" },
   { key: "audit", label: "Журнал" },
 ];
+
+const TAB_ALIASES: Record<string, string> = {
+  general: "service",
+  requisites: "money",
+  team: "people",
+  ai: "people",
+  botplus: "people",
+  security: "people",
+};
 
 const MASTER_TABS = [
   { key: "profile", label: "Мой профиль" },
@@ -61,6 +69,7 @@ const MESSAGES: Record<string, string> = {
   print: "Принтер сохранён — агент подхватит его со следующего задания",
   public: "Онлайн-запись и ссылки клиентам сохранены",
   pay: "Оплата по СБП сохранена",
+  limits: "Посты и пороги ТО сохранены",
 };
 
 export default async function SettingsPage({
@@ -72,7 +81,8 @@ export default async function SettingsPage({
   const me = await currentUser();
   if (!me) redirect("/login");
   const isAdmin = me.role === "admin";
-  const tab = isAdmin ? sp.tab || "general" : sp.tab === "security" ? "security" : "profile";
+  const rawTab = sp.tab || "service";
+  const tab = isAdmin ? TAB_ALIASES[rawTab] || rawTab : rawTab === "security" ? "security" : "profile";
   const tabs = isAdmin ? TABS : MASTER_TABS;
   const s = readSettings();
   const team = db.select().from(users).all();
@@ -154,7 +164,7 @@ export default async function SettingsPage({
         </div>
       ) : null}
 
-      {tab === "general" ? (
+      {tab === "service" ? (
         <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
           <Card className="p-5">
             <h2 className="text-[15px] font-semibold">Организация</h2>
@@ -213,6 +223,27 @@ export default async function SettingsPage({
                 </Field>
                 <Field label="Длительность по умолчанию, мин">
                   <Input type="number" name="default_duration" min={15} step={15} defaultValue={s.default_duration} />
+                </Field>
+              </div>
+              <Button type="submit" disabled={!isAdmin}>{isAdmin ? "Сохранить" : "Только администратор"}</Button>
+            </form>
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="text-[15px] font-semibold">Посты и пороги ТО</h2>
+            <p className="text-[12.5px] text-muted">
+              Сколько постов учитывать в записях и когда напоминать клиенту о следующем ТО.
+            </p>
+            <form action={saveServiceLimits} className="mt-4 space-y-4">
+              <Field label="Посты сервиса" hint="Номера через запятую: 1,2. Фантомные посты из записи пропадут.">
+                <Input name="posts" defaultValue={s.posts} placeholder="1,2" />
+              </Field>
+              <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
+                <Field label="ТО через, км">
+                  <Input name="maint_km" type="number" min={1000} step={1000} defaultValue={s.maint_km} />
+                </Field>
+                <Field label="ТО через, месяцев">
+                  <Input name="maint_months" type="number" min={1} max={60} defaultValue={s.maint_months} />
                 </Field>
               </div>
               <Button type="submit" disabled={!isAdmin}>{isAdmin ? "Сохранить" : "Только администратор"}</Button>
@@ -338,6 +369,12 @@ export default async function SettingsPage({
                   >
                     <Input name="print_printer" defaultValue={s.print_printer} placeholder="Canon MF4400 Series UFRII LT" />
                   </Field>
+                  <Field
+                    label="Принтер для актов А4"
+                    hint="Необязательно: если акты и чеки печатаются на разных принтерах. Пусто — общий принтер выше."
+                  >
+                    <Input name="print_printer_a4" defaultValue={s.print_printer_a4} placeholder="HP LaserJet M404" />
+                  </Field>
                   <div className="flex flex-wrap items-center gap-3">
                     <Button type="submit" disabled={!isAdmin}>{isAdmin ? "Сохранить" : "Только администратор"}</Button>
                     <Badge tone={agentOnline ? "green" : "slate"}>
@@ -356,7 +393,7 @@ export default async function SettingsPage({
         </div>
       ) : null}
 
-      {tab === "requisites" ? (
+      {tab === "money" ? (
         <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
           <Card className="p-5">
             <h2 className="text-[15px] font-semibold">Юридические данные</h2>
@@ -433,7 +470,7 @@ export default async function SettingsPage({
         </div>
       ) : null}
 
-      {tab === "team" ? (
+      {tab === "people" ? (
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-2 p-5 pb-3">
             <div>
@@ -492,9 +529,9 @@ export default async function SettingsPage({
                   <td>
                     {isAdmin ? (
                       u.id === me.id ? (
-                        <div className="flex justify-end"><EditUserDialog user={{ ...u, role: u.role as "admin" | "master" }} /></div>
+                        <div className="flex justify-end"><EditUserDialog user={{ ...u, role: u.role as "admin" | "manager" | "master" }} /></div>
                       ) : (
-                        <UserActions user={{ ...u, role: u.role as "admin" | "master" }} />
+                        <UserActions user={{ ...u, role: u.role as "admin" | "manager" | "master" }} />
                       )
                     ) : null}
                   </td>
@@ -505,8 +542,8 @@ export default async function SettingsPage({
         </Card>
       ) : null}
 
-      {tab === "ai" ? (
-        <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
+      {tab === "people" ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="p-5">
             <h2 className="text-[15px] font-semibold">Модель ИИ</h2>
             <p className="text-[12.5px] text-muted">
@@ -544,8 +581,8 @@ export default async function SettingsPage({
         </div>
       ) : null}
 
-      {tab === "botplus" ? (
-        <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
+      {tab === "people" ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="p-5">
             <h2 className="text-[15px] font-semibold">Админы бота и отзывы</h2>
             <p className="text-[12.5px] text-muted">
@@ -602,8 +639,8 @@ export default async function SettingsPage({
         </div>
       ) : null}
 
-      {tab === "security" ? (
-        <Card className="max-w-lg p-5">
+      {tab === "security" || tab === "people" ? (
+        <Card className="mt-4 max-w-lg p-5">
           <h2 className="text-[15px] font-semibold">Смена пароля</h2>
           <p className="text-[12.5px] text-muted">Пароль хранится в виде bcrypt-хэша</p>
           <form action={changeMyPassword} className="mt-4 space-y-4">
@@ -611,9 +648,17 @@ export default async function SettingsPage({
               <Input name="current" type="password" required autoComplete="current-password" />
             </Field>
             <Field label="Новый пароль">
-              <Input name="next" type="password" required minLength={4} autoComplete="new-password" />
+              <Input name="next" type="password" required minLength={8} autoComplete="new-password" />
             </Field>
             <Button type="submit">Изменить пароль</Button>
+          </form>
+          <form action={signOutEverywhere} className="mt-6 border-t border-line pt-4">
+            <p className="mb-3 text-[12.5px] text-muted">
+              Если пароль мог узнать кто-то ещё — завершите все входы, включая этот.
+            </p>
+            <Button type="submit" variant="secondary">
+              Выйти на всех устройствах
+            </Button>
           </form>
         </Card>
       ) : null}
@@ -652,9 +697,11 @@ export default async function SettingsPage({
         </Card>
       ) : null}
 
-      <p className="mt-5 text-[11.5px] text-muted">
-        Данные хранятся в SQLite: <span className="font-mono">data/crm3.db</span> · резервная копия — просто скопируйте файл.
-      </p>
+      {isAdmin ? (
+        <p className="mt-5 text-[11.5px] text-muted">
+          Данные хранятся в SQLite: <span className="font-mono">data/crm3.db</span> · резервная копия — просто скопируйте файл.
+        </p>
+      ) : null}
     </div>
   );
 }

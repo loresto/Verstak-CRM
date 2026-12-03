@@ -4,7 +4,7 @@ import { currentUser } from "@/lib/auth";
 import { readSettings } from "@/lib/settings";
 import { botWorkerOnline } from "@/lib/bot/status";
 import { printAgentOnline } from "@/lib/print";
-import { listBackups } from "@/lib/backup";
+import { listBackups, maybeDailyBackup } from "@/lib/backup";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,7 @@ import { Empty } from "@/components/empty";
 import { StartBotButton } from "@/components/bot/start-bot-button";
 import { PrintAgentButton } from "@/components/documents/print-agent-button";
 import { BackupNowButton } from "@/components/services/backup-now";
+import { RestoreBackupButton } from "@/components/services/restore-backup";
 import { fmtDateTime } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
@@ -27,10 +28,22 @@ export default async function ServicesPage() {
   if (!me) redirect("/login");
   if (me.role !== "admin") redirect("/work");
 
-  const s = readSettings(["bot_last_poll", "bot_started", "backup_last", "backup_keep_days"]);
+  const s = readSettings([
+    "bot_last_poll",
+    "bot_started",
+    "backup_last",
+    "backup_keep_days",
+    "backup_download_last",
+  ]);
   const bot = botWorkerOnline(s.bot_last_poll);
   const print = printAgentOnline();
+  // Ежедневная копия не должна зависеть от запущенного бота: делаем при первом заходе за день.
+  await maybeDailyBackup();
   const backups = listBackups().slice(0, 12);
+  const downloadedAt = s.backup_download_last
+    ? new Date(`${s.backup_download_last}T12:00`).getTime()
+    : 0;
+  const staleDays = downloadedAt ? Math.floor((Date.now() - downloadedAt) / 86_400_000) : null;
 
   return (
     <div>
@@ -85,6 +98,20 @@ export default async function ServicesPage() {
           <BackupNowButton />
         </div>
 
+        {!downloadedAt || (staleDays ?? 0) >= 7 ? (
+          <p className="mt-3 rounded-lg bg-warning-soft px-3 py-2 text-[12px] text-warning">
+            {downloadedAt
+              ? `Последняя скачанная копия — ${staleDays} дн. назад.`
+              : "Копия ещё ни разу не скачана."}{" "}
+            Скачайте файл и сохраните на другом носителе: копии в data/backups лежат на том же
+            диске, что и база.
+          </p>
+        ) : (
+          <p className="mt-3 text-[11.5px] text-muted">
+            Последнее скачивание: {s.backup_download_last} — копия уже унесена с этого диска.
+          </p>
+        )}
+
         <div className="mt-4">
           {backups.length ? (
             <div className="overflow-auto">
@@ -103,13 +130,17 @@ export default async function ServicesPage() {
                       <td className="font-mono text-[11.5px]">{b.name}</td>
                       <td className="whitespace-nowrap text-[12px] text-muted">{size(b.size)}</td>
                       <td className="whitespace-nowrap text-[12px] text-muted">{fmtDateTime(b.createdAt.slice(0, 19).replace("T", " "))}</td>
-                      <td className="text-right">
+                      <td className="whitespace-nowrap text-right">
                         <a
                           href={`/api/backups/${encodeURIComponent(b.name)}`}
-                          className="inline-flex items-center gap-1 text-[12px] text-brand hover:underline"
+                          className="mr-3 inline-flex items-center gap-1 text-[12px] text-brand hover:underline"
                         >
                           <HardDriveDownload className="size-3.5" /> Скачать
                         </a>
+                        <RestoreBackupButton
+                          name={b.name}
+                          createdAt={fmtDateTime(b.createdAt.slice(0, 19).replace("T", " "))}
+                        />
                       </td>
                     </Row>
                   ))}

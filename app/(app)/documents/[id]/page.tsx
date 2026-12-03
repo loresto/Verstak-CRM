@@ -5,9 +5,11 @@ import { sqlite } from "@/lib/db";
 import { DocumentView } from "@/components/documents/document-view";
 import { PrintButton } from "@/components/documents/print-button";
 import { PrintToPcButton } from "@/components/documents/print-to-pc";
+import { RetryPrintButton } from "@/components/documents/retry-print";
 import { lastPrintJob, printAgentOnline, printJobLabel } from "@/lib/print";
 import { Button } from "@/components/ui/button";
 import { DOC_TYPES } from "@/lib/constants";
+import { fmtDate } from "@/lib/date";
 import type { DocPayload } from "@/lib/pdf";
 
 export const dynamic = "force-dynamic";
@@ -58,6 +60,7 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
             {/* На телефоне печатаем только через компьютер: одна главная кнопка «Печать». */}
             <PrintButton documentId={doc.id} className="hidden sm:inline-flex" />
             <PrintToPcButton documentId={doc.id} online={agentOnline} variant="default" />
+            {lastJob?.status === "failed" ? <RetryPrintButton jobId={lastJob.id} /> : null}
             <Button asChild size="sm" variant="secondary">
               <a href={`/api/documents/${doc.id}/pdf`}>
                 <Download className="size-4" /> Скачать PDF
@@ -71,6 +74,10 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
             ? "Печать на компьютере: агент на связи, документ напечатается на принтере сервиса."
             : "Печать на компьютере: агент не запущен — задания будут ждать, пока его не включат."}
           {lastJob ? ` Последнее задание — ${printJobLabel(lastJob)}.` : ""}
+        </p>
+        <p className="mb-3 text-[11.5px] text-muted">
+          Документ от {fmtDate(doc.created_at)} — снимок наряда на этот момент. Правки наряда его не
+          меняют.
         </p>
       </div>
 

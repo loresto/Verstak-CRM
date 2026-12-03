@@ -1,7 +1,7 @@
 import "server-only";
 import { sqlite } from "@/lib/db";
 import { readSettings } from "@/lib/settings";
-import { POSTS, findFreeSlots } from "@/lib/slots";
+import { findFreeSlots, postsFromSettings } from "@/lib/slots";
 import { fmtDate, fmtDayLong, fmtTime } from "@/lib/date";
 import { notifyAdminMax, sendClientMax } from "@/lib/notify";
 import { notifyMasterBooking } from "@/lib/bot/booking-notify";
@@ -112,7 +112,7 @@ function busy(
 
 /** Первый свободный пост под запись. */
 function freePost(startAt: string, duration: number): number | null {
-  return POSTS.find((p) => !busy("post", p, startAt, duration)) ?? null;
+  return postsFromSettings().find((p) => !busy("post", p, startAt, duration)) ?? null;
 }
 
 /** Активные мастера, которым можно поставить запись. */

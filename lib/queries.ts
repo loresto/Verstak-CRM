@@ -85,11 +85,12 @@ export function getOrder(id: number): OrderFull | null {
 
 export function nextOrderNumber(): string {
   const year = new Date().getFullYear();
+  // Считаем максимум по числу, а не по последней строке: удалённый наряд
+  // не должен отдавать уже занятый номер.
   const last = sqlite
-    .prepare("SELECT number FROM orders WHERE number LIKE ? ORDER BY id DESC LIMIT 1")
-    .get(`${year}-%`) as { number: string } | undefined;
-  const seq = last ? Number(last.number.split("-")[1]) + 1 : 1;
-  return `${year}-${String(seq).padStart(4, "0")}`;
+    .prepare("SELECT COALESCE(MAX(CAST(substr(number, 6) AS INTEGER)), 0) AS seq FROM orders WHERE number LIKE ?")
+    .get(`${year}-%`) as { seq: number };
+  return `${year}-${String(Number(last.seq) + 1).padStart(4, "0")}`;
 }
 
 export function listBookings(from: string, to: string, masterId?: number, post?: number): BookingRow[] {
@@ -261,11 +262,12 @@ export function dashboard(): Dashboard {
   const one = <T,>(sql: string, ...args: unknown[]) =>
     sqlite.prepare(sql).get(...(args as never[])) as T;
 
+  // Выручка — фактические поступления, как в кассе и итоге смены.
   const revenueToday = one<{ v: number }>(
-    "SELECT COALESCE(SUM(paid),0) v FROM orders WHERE date(COALESCE(closed_at, created_at)) = date('now','localtime')"
+    "SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date(created_at) = date('now','localtime')"
   ).v;
   const revenueMonth = one<{ v: number }>(
-    "SELECT COALESCE(SUM(paid),0) v FROM orders WHERE date(COALESCE(closed_at, created_at)) >= date('now','localtime','start of month')"
+    "SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date(created_at) >= date('now','localtime','start of month')"
   ).v;
   const activeOrders = one<{ v: number }>(
     "SELECT COUNT(*) v FROM orders WHERE status IN ('new','in_progress','waiting','ready')"
@@ -285,7 +287,7 @@ export function dashboard(): Dashboard {
   for (let i = 6; i >= 0; i--) {
     const row = one<{ day: string; total: number }>(
       `SELECT date('now','localtime','-${i} day') AS day,
-        COALESCE((SELECT SUM(paid) FROM orders WHERE date(COALESCE(closed_at, created_at)) = date('now','localtime','-${i} day')),0) AS total`
+        COALESCE((SELECT SUM(amount) FROM payments WHERE date(created_at) = date('now','localtime','-${i} day')),0) AS total`
     );
     week.push(row);
   }

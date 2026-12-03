@@ -133,6 +133,16 @@ export async function deliverNotification(id: number): Promise<boolean> {
         "UPDATE notify_outbox SET status = 'error', attempts = ?, error = ?, claimed_at = NULL WHERE id = ?"
       )
       .run(attempts, error, id);
+    // Видно в «Журнале»: сообщение клиенту не дошло, хотя действие выполнено.
+    try {
+      sqlite
+        .prepare(
+          "INSERT INTO audit_log (user_id, action, entity, entity_id, meta) VALUES (NULL, 'notify.error', 'notify', ?, ?)"
+        )
+        .run(id, JSON.stringify({ kind: row.kind, error }).slice(0, 2000));
+    } catch {
+      /* журнал не должен мешать очереди */
+    }
   } else {
     const delay = RETRY_DELAYS[Math.min(attempts - 1, RETRY_DELAYS.length - 1)];
     sqlite

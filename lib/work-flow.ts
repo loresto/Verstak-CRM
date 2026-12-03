@@ -9,6 +9,7 @@ import { db, orderItems, orders, sqlite } from "@/lib/db";
 import { notifyAdminMax, notifyClient } from "@/lib/notify";
 import { adjustStockForItem } from "@/lib/stock";
 import { money } from "@/lib/utils";
+import { todayISO } from "@/lib/date";
 
 export type WorkActor = { id: number; name: string; role: string };
 
@@ -54,7 +55,7 @@ export async function toggleItemDone(itemId: number, actor: WorkActor): Promise<
     .get(itemId) as Ctx | undefined;
 
   if (!ctx) return { ok: false, error: "Работа не найдена" };
-  if (actor.role !== "admin" && ctx.master_id !== actor.id) {
+  if (actor.role === "master" && ctx.master_id !== actor.id) {
     return { ok: false, error: "Этот наряд назначен другому мастеру" };
   }
   if (ctx.order_status === "closed") {
@@ -79,7 +80,8 @@ export async function toggleItemDone(itemId: number, actor: WorkActor): Promise<
     .set({
       done: nextDone,
       doneAt: nextDone ? new Date().toISOString().slice(0, 19).replace("T", " ") : null,
-      doneBy: nextDone ? actor.id : null,
+      // Наряд мог отметить администратор — работа всё равно принадлежит мастеру наряда.
+      doneBy: nextDone ? (ctx.master_id ?? actor.id) : null,
       donePercent: payPct,
     })
     .where(eq(orderItems.id, itemId))
@@ -87,13 +89,19 @@ export async function toggleItemDone(itemId: number, actor: WorkActor): Promise<
 
   // Запчасть из каталога списывается со склада при отметке и возвращается при её снятии.
   if (ctx.item_kind === "part") {
-    const part = adjustStockForItem(itemId, nextDone ? -1 : 1);
+    const part = adjustStockForItem(itemId, nextDone ? -1 : 1, actor.id);
+    if (part && part.stock < 0) {
+      await notifyAdminMax(
+        `🔴 Склад в минусе: ${part.name}\nОстаток ${part.stock} — запчасть списали по наряду, а на складе её не было.\nПроверьте приход или инвентаризацию.`,
+        `stock-negative:${part.id}:${todayISO()}`
+      );
+    }
     if (part && part.stock <= part.min_qty) {
       await notifyAdminMax(
         `⚠️ Мало на складе: ${part.name}\nОстаток ${part.stock}, минимум ${part.min_qty}` +
           (part.supplier ? `, поставщик ${part.supplier}` : "") +
           `\nПора заказать.`,
-        `stock-low:${part.id}:${new Date().toISOString().slice(0, 10)}`
+        `stock-low:${part.id}:${todayISO()}`
       );
     }
   }
@@ -177,14 +185,18 @@ export async function markAllItemsDone(orderId: number, actor: WorkActor): Promi
         id: number;
         number: string;
         master_id: number | null;
+        status: string;
         client_name: string | null;
         plate: string | null;
         master_name: string | null;
       }
     | undefined;
   if (!order) return { ok: false, error: "Наряд не найден" };
-  if (actor.role !== "admin" && order.master_id !== actor.id) {
+  if (actor.role === "master" && order.master_id !== actor.id) {
     return { ok: false, error: "Наряд назначен другому мастеру" };
+  }
+  if (order.status === "closed") {
+    return { ok: false, error: "Наряд закрыт — отметки изменять нельзя" };
   }
 
   const now = new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -195,19 +207,20 @@ export async function markAllItemsDone(orderId: number, actor: WorkActor): Promi
         .get(order.master_id ?? actor.id) as { v: number } | undefined
     )?.v || 0
   );
+  // Уже выполненные позиции не трогаем: их дата и процент — история зарплаты.
   db.update(orderItems)
-    .set({ done: 1, doneAt: now, doneBy: actor.id, donePercent: pct })
-    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.kind, "service")))
+    .set({ done: 1, doneAt: now, doneBy: order.master_id ?? actor.id, donePercent: pct })
+    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.kind, "service"), eq(orderItems.done, 0)))
     .run();
   // Запчасти отмечаются выполненными, но без процента: мастеру они не начисляются.
   const partItems = sqlite
     .prepare("SELECT id FROM order_items WHERE order_id = ? AND kind = 'part' AND done = 0")
     .all(orderId) as { id: number }[];
   db.update(orderItems)
-    .set({ done: 1, doneAt: now, doneBy: actor.id, donePercent: 0 })
-    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.kind, "part")))
+    .set({ done: 1, doneAt: now, doneBy: order.master_id ?? actor.id, donePercent: 0 })
+    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.kind, "part"), eq(orderItems.done, 0)))
     .run();
-  for (const p of partItems) adjustStockForItem(p.id, -1);
+  for (const p of partItems) adjustStockForItem(p.id, -1, actor.id);
   db.update(orders).set({ status: "ready", notifiedReady: 1 }).where(eq(orders.id, orderId)).run();
 
   const total = sqlite

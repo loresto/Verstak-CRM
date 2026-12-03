@@ -123,10 +123,20 @@ export function PayDialog({
 
 export function DocsBar({ orderId }: { orderId: number }) {
   const [pending, start] = useTransition();
+  const router = useRouter();
   const make = (kind: "act" | "invoice" | "contract" | "upd" | "warranty" | "defect") =>
     start(async () => {
       const res = await createDocument(orderId, kind);
-      if (res && !res.ok) toast.error(res.error || "Не создалось");
+      if (!res.ok) {
+        toast.error(res.error || "Не создалось");
+        return;
+      }
+      toast.success(
+        res.already
+          ? "Такой документ уже создан — он в блоке «Документы»"
+          : "Документ создан — откройте его в блоке «Документы»"
+      );
+      router.refresh();
     });
 
   return (

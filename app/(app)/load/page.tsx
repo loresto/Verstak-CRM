@@ -16,7 +16,7 @@ function hhmm(m: number) {
 export default async function LoadPage() {
   const me = await currentUser();
   if (!me) redirect("/login");
-  if (me.role !== "admin") redirect("/work");
+  if (me.role === "master") redirect("/work");
 
   const s = readSettings(["work_start", "work_end", "slot_min"]);
   const start = minutesOf(`2000-01-01T${(s.work_start || "09:00").slice(0, 5)}`);

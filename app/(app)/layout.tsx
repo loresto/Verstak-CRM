@@ -4,6 +4,7 @@ import { CalendarPlus, Wrench } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { readSettings } from "@/lib/settings";
 import { navCounts } from "@/lib/queries";
+import { maybeDailyBackup } from "@/lib/backup";
 import { MobileNav, Sidebar } from "@/components/nav";
 import { QuickKeys } from "@/components/quick-keys";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,8 @@ const DAYS = ["воскресенье", "понедельник", "вторни�
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await currentUser();
   if (!user) redirect("/login");
+  // Ежедневная копия не должна зависеть от запущенного бота: делаем при первом входе за день.
+  void maybeDailyBackup().catch(() => undefined);
   const s = readSettings(["org_name"]);
   const now = new Date();
   const today = `${DAYS[now.getDay()]}, ${now.getDate()} ${MONTHS[now.getMonth()]}`;

@@ -12,7 +12,7 @@ import { notifyClient } from "@/lib/notify";
 import { findFreeSlots } from "@/lib/slots";
 import { offerFreedSlot } from "@/lib/waitlist";
 import { logAction } from "@/lib/audit";
-import { fmtDate, fmtTime } from "@/lib/date";
+import { fmtDate, fmtTime, todayISO } from "@/lib/date";
 import { money } from "@/lib/utils";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -73,8 +73,8 @@ function snapshot() {
 
   return [
     `Сейчас: ${now}`,
-    `Выручка сегодня: ${one("SELECT COALESCE(SUM(paid),0) v FROM orders WHERE date(COALESCE(closed_at,created_at))=date('now','localtime')")} ₽`,
-    `Выручка за месяц: ${one("SELECT COALESCE(SUM(paid),0) v FROM orders WHERE date(COALESCE(closed_at,created_at))>=date('now','localtime','start of month')")} ₽`,
+    `Выручка сегодня: ${one("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date(created_at)=date('now','localtime')")} ₽`,
+    `Выручка за месяц: ${one("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE date(created_at)>=date('now','localtime','start of month')")} ₽`,
     `Активных нарядов: ${one("SELECT COUNT(*) v FROM orders WHERE status IN ('new','in_progress','waiting','ready')")}`,
     `Долг клиентов: ${one("SELECT COALESCE(SUM(COALESCE((SELECT SUM(qty*price) FROM order_items i WHERE i.order_id=o.id),0)-o.discount-o.paid),0) v FROM orders o WHERE status NOT IN ('canceled')")} ₽`,
     `Клиентов: ${one("SELECT COUNT(*) v FROM clients")}, машин: ${one("SELECT COUNT(*) v FROM vehicles")}`,
@@ -100,7 +100,8 @@ function snapshot() {
  * только расставляет их по срочности и формулирует шаги. Цифры — из базы.
  */
 export async function planForToday(): Promise<{ ok: boolean; answer?: string; error?: string }> {
-  await requireUser();
+  const me = await requireUser();
+  if (me.role !== "admin") return { ok: false, error: "Ассистент доступен администратору" };
   // «Хорошо» — это не задача: в план идут только то, что требует действия.
   const list = systemInsights().filter((i) => i.level !== "good");
   if (!list.length) {
@@ -154,7 +155,8 @@ function debtors(limit = 5) {
 /** Напомнить должникам об оплате в MAX (одно напоминание на наряд в сутки). */
 export async function remindDebtors(): Promise<{ ok: boolean; sent: number; total: number; error?: string }> {
   const me = await requireUser();
-  const today = new Date().toISOString().slice(0, 10);
+  if (me.role !== "admin") return { ok: false, sent: 0, total: 0, error: "Напоминания рассылает администратор" };
+  const today = todayISO();
   let sent = 0;
   const list = debtors(5);
   for (const o of list) {
@@ -174,6 +176,7 @@ export async function remindDebtors(): Promise<{ ok: boolean; sent: number; tota
 /** Предложить ближайшее свободное окно первому в листе ожидания. */
 export async function offerFreeSlotAction(): Promise<{ ok: boolean; text: string }> {
   const me = await requireUser();
+  if (me.role !== "admin") return { ok: false, text: "Предлагает администратор" };
   const slot = findFreeSlots({ days: 3, limit: 1 })[0];
   if (!slot) return { ok: false, text: "Свободных окон в ближайшие дни нет." };
   const startAt = `${slot.date}T${slot.time}`;
@@ -216,7 +219,8 @@ export type { AgentProposal } from "@/lib/agent";
 export async function proposeAgentAction(
   question: string
 ): Promise<{ ok: boolean; proposal?: AgentProposal }> {
-  await requireUser();
+  const me = await requireUser();
+  if (me.role !== "admin") return { ok: false };
   const proposal = parseAgentCommand(question);
   return proposal ? { ok: true, proposal } : { ok: false };
 }
@@ -226,6 +230,7 @@ export async function runAgentAction(
   proposal: AgentProposal
 ): Promise<{ ok: boolean; text: string }> {
   const me = await requireUser();
+  if (me.role !== "admin") return { ok: false, text: "Выполнять действия может администратор" };
   const res = await runAgentActionLib(proposal, me.id);
   if (res.ok) {
     revalidatePath("/assistant");
@@ -239,7 +244,21 @@ export async function askAssistant(
   history: { role: "user" | "assistant"; content: string }[] = []
 ): Promise<{ ok: boolean; answer?: string; error?: string }> {
   const user = await requireUser();
+  if (user.role !== "admin") return { ok: false, error: "Ассистент доступен администратору" };
   if (!question.trim()) return { ok: false, error: "Пустой вопрос" };
+
+  // Лимит запросов: ключ ИИ owner'а не должен сгорать от случайного цикла.
+  const limit = Math.max(1, Number(readSettings(["ai_daily_limit"]).ai_daily_limit) || 200);
+  const used = (
+    sqlite
+      .prepare(
+        "SELECT COUNT(*) c FROM audit_log WHERE user_id = ? AND action = 'assistant.ask' AND date(created_at) = date('now','localtime')"
+      )
+      .get(user.id) as { c: number }
+  ).c;
+  if (used >= limit) {
+    return { ok: false, error: `Дневной лимит ${limit} вопросов исчерпан — продолжим завтра` };
+  }
 
   const s = readSettings(["org_name", "org_phone", "work_start", "work_end"]);
   const system = `Ты — рабочий ассистент CRM автосервиса «${s.org_name}» (${s.org_phone || "телефон не указан"}). Часы работы ${s.work_start}–${s.work_end}.
@@ -265,5 +284,6 @@ ${snapshot()}`;
       error: `ИИ не ответил. Проверьте модель в настройках (${user.role === "admin" ? "Настройки → ИИ" : "обратитесь к администратору"}).`,
     };
   }
+  logAction(user.id, "assistant.ask", "assistant");
   return { ok: true, answer };
 }

@@ -43,6 +43,7 @@ export function AddUserDialog() {
             <Field label="Роль">
               <Select name="role" defaultValue="master">
                 <option value="master">Мастер</option>
+                <option value="manager">Приёмщик</option>
                 <option value="admin">Администратор</option>
               </Select>
             </Field>
@@ -71,7 +72,7 @@ export type TeamUser = {
   id: number;
   name: string;
   login: string;
-  role: "admin" | "master";
+  role: "admin" | "manager" | "master";
   phone: string | null;
   color: string;
   active: number;
@@ -116,6 +117,7 @@ export function EditUserDialog({ user }: { user: TeamUser }) {
             <Field label="Роль">
               <Select name="role" defaultValue={user.role}>
                 <option value="master">Мастер</option>
+                <option value="manager">Приёмщик</option>
                 <option value="admin">Администратор</option>
               </Select>
             </Field>
@@ -193,7 +195,7 @@ export function UserActions({ user }: { user: TeamUser }) {
         title="Сбросить пароль"
         disabled={pending}
         onClick={() => {
-          const pwd = prompt(`Новый пароль для ${name} (от 4 символов):`);
+          const pwd = prompt(`Новый пароль для ${name} (от 8 символов):`);
           if (!pwd) return;
           start(async () => {
             const res = await resetUserPassword(id, pwd);

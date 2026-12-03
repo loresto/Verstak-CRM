@@ -41,15 +41,20 @@ export default async function WorkPage({
       ? allOrders.filter((o) => o.master_id === filterMaster)
       : allOrders;
 
-  const totalItems = orders.reduce((s, o) => s + o.items.length, 0);
-  const doneItems = orders.reduce((s, o) => s + o.items.filter((i) => i.done).length, 0);
+  // Готовность считаем по работам: запчасти мастеру не оплачиваются, но видны отдельной строкой.
+  const workItems = orders.flatMap((o) => o.items.filter((i) => i.kind === "service"));
+  const partItems = orders.flatMap((o) => o.items.filter((i) => i.kind === "part"));
+  const totalItems = workItems.length;
+  const doneItems = workItems.filter((i) => i.done).length;
+  const doneParts = partItems.filter((i) => i.done).length;
   const progress = totalItems ? Math.round((doneItems / totalItems) * 100) : 0;
 
   // Сводка только для админа
   const summary = masters.map((m) => {
     const list = allOrders.filter((o) => o.master_id === m.id);
-    const total = list.reduce((s, o) => s + o.items.length, 0);
-    const done = list.reduce((s, o) => s + o.items.filter((i) => i.done).length, 0);
+    const works = list.flatMap((o) => o.items.filter((i) => i.kind === "service"));
+    const total = works.length;
+    const done = works.filter((i) => i.done).length;
     return {
       id: m.id,
       name: m.name,
@@ -76,8 +81,13 @@ export default async function WorkPage({
           <ClipboardList className="size-3.5" /> {orders.length} нарядов
         </Badge>
         <Badge tone={progress === 100 ? "green" : "violet"} className="h-7 px-3">
-          <Percent className="size-3.5" /> {progress}% готово
+          <Percent className="size-3.5" /> {doneItems === 0 ? "нет отметок" : `${doneItems}/${totalItems} работ`}
         </Badge>
+        {partItems.length ? (
+          <Badge tone={doneParts === partItems.length ? "green" : "slate"} className="h-7 px-3">
+            запчасти {doneParts}/{partItems.length}
+          </Badge>
+        ) : null}
       </PageHeader>
 
       {isAdmin && !maxReady ? (
@@ -159,12 +169,6 @@ export default async function WorkPage({
               {m.name.split(" ")[0]}
             </Link>
           ))}
-        </div>
-      ) : isMaster ? (
-        <div className="mb-4 text-center">
-          <p className="text-[12px] text-muted">
-            Вы видите только свои наряды.
-          </p>
         </div>
       ) : null}
 

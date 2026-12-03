@@ -26,11 +26,15 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   work_end: "20:00",
   slot_min: "30",
   default_duration: "60",
+  /** Посты сервиса: номера через запятую. Меняются в настройках, а не в коде. */
+  posts: "1,2",
   ai_base_url: "http://127.0.0.1:11434/v1",
   ai_model: "gemma4:e2b",
   ai_key: "ollama",
   ai_timeout: "90",
   ai_keep_alive: "10m",
+  /** Сколько вопросов ассистенту можно задать за день на пользователя */
+  ai_daily_limit: "200",
   bot_token: "",
   /** Ник бота для deep link (max.ru/<ник>) — узнаётся из MAX API, не отображаемое имя */
   bot_username: "",
@@ -66,6 +70,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   maint_km: "10000",
   maint_months: "12",
   print_printer: "",
+  /** Отдельный принтер для актов и счетов А4; пусто — общий print_printer. */
+  print_printer_a4: "",
   print_agent_seen: "",
   /** Время последнего запуска агента из CRM — защита от двойного старта */
   print_agent_started: "",

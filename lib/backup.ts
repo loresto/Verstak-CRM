@@ -4,7 +4,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { sqlite } from "@/lib/db";
+import { todayISO } from "@/lib/date";
 
 const DIR = path.join(process.cwd(), "data", "backups");
 
@@ -69,7 +71,7 @@ export function prune(keepDays: number) {
 
 /** Одна копия в сутки: вызывается из цикла бота и со страницы «Службы». */
 export async function maybeDailyBackup(): Promise<string | null> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const row = sqlite.prepare("SELECT value FROM settings WHERE key = 'backup_last'").get() as { value: string } | undefined;
   if (row?.value === today) return null;
   const res = await createBackup("daily");
@@ -89,4 +91,99 @@ export function backupPath(name: string): string | null {
   if (!/^[a-z0-9._-]+\.db$/i.test(name)) return null;
   const full = path.join(DIR, name);
   return fs.existsSync(full) ? full : null;
+}
+
+export type RestoreResult = { ok: true; safety: string } | { ok: false; error: string };
+
+/**
+ * Восстановление базы из копии.
+ *
+ * 1. Проверяем, что файл открывается и в нём есть таблица нарядов.
+ * 2. Снимаем копию текущей базы — восстановление можно отменить.
+ * 3. Подменяем содержимое живого соединения (deserialize), не останавливая сервер.
+ */
+export async function restoreBackup(name: string): Promise<RestoreResult> {
+  const full = backupPath(name);
+  if (!full) return { ok: false, error: "Копия не найдена" };
+
+  try {
+    const check = new Database(full, { readonly: true, fileMustExist: true });
+    try {
+      const orders = check.prepare("SELECT COUNT(*) c FROM orders").get() as { c: number };
+      const users = check.prepare("SELECT COUNT(*) c FROM users").get() as { c: number };
+      if (!orders || !users) return { ok: false, error: "В файле нет таблиц CRM" };
+    } finally {
+      check.close();
+    }
+
+    const safety = await createBackup("before-restore");
+    if (!safety.ok || !safety.name) {
+      return { ok: false, error: `Не удалось сохранить текущую базу: ${safety.error || "неизвестно"}` };
+    }
+
+    // Сервер не останавливаем: подключаем копию вторым файлом и переносим таблицы.
+    // Так же поступает SQLite .restore — без подмены файла под работающим процессом.
+    sqlite.pragma("foreign_keys = OFF");
+    try {
+      sqlite.prepare("ATTACH DATABASE ? AS bak").run(full);
+      const tables = sqlite
+        .prepare(
+          `SELECT name FROM bak.sqlite_master
+           WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_migrations'`
+        )
+        .all() as { name: string }[];
+
+      const restore = sqlite.transaction(() => {
+        const copied = new Set(tables.map((t) => t.name));
+        // Таблицы, которых в копии ещё не было (новые миграции), очищаем:
+        // иначе в них останутся данные «из будущего» относительно копии.
+        const current = sqlite
+          .prepare(
+            `SELECT name FROM main.sqlite_master
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_migrations'`
+          )
+          .all() as { name: string }[];
+        for (const { name } of current) {
+          if (copied.has(name)) continue;
+          sqlite.prepare(`DELETE FROM main."${name.replace(/"/g, '""')}"`).run();
+        }
+
+        for (const { name } of tables) {
+          const quote = `"${name.replace(/"/g, '""')}"`;
+          const mainCols = (sqlite.prepare(`PRAGMA main.table_info(${quote})`).all() as { name: string }[]).map(
+            (c) => c.name
+          );
+          const bakCols = new Set(
+            (sqlite.prepare(`PRAGMA bak.table_info(${quote})`).all() as { name: string }[]).map((c) => c.name)
+          );
+          const cols = mainCols.filter((c) => bakCols.has(c));
+          if (!cols.length) continue;
+          const list = cols.map((c) => `"${c.replace(/"/g, '""')}"`).join(", ");
+          sqlite.prepare(`DELETE FROM main.${quote}`).run();
+          sqlite.prepare(`INSERT INTO main.${quote} (${list}) SELECT ${list} FROM bak.${quote}`).run();
+        }
+      });
+      restore();
+    } finally {
+      try {
+        sqlite.prepare("DETACH DATABASE bak").run();
+      } catch {
+        /* уже отключена */
+      }
+      sqlite.pragma("foreign_keys = ON");
+    }
+    sqlite.pragma("wal_checkpoint(TRUNCATE)");
+
+    // Отметка в уже восстановленной базе: видно, что и когда подменили.
+    sqlite
+      .prepare(
+        "INSERT INTO settings (key, value) VALUES ('backup_restored_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(new Date().toISOString().slice(0, 19).replace("T", " "));
+    // Сессии из копии могут быть чужими — требуем войти заново.
+    sqlite.prepare("DELETE FROM sessions").run();
+    return { ok: true, safety: safety.name };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Не получилось восстановить" };
+  }
 }

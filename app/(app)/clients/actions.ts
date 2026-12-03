@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db, clients, vehicles, sqlite } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { logAction } from "@/lib/audit";
@@ -10,7 +10,7 @@ import { digits, plate } from "@/lib/utils";
 import { ensureClientToken } from "@/lib/cabinet";
 import { generateTestData } from "@/lib/test-data";
 
-export type Result = { ok: boolean; error?: string; id?: number };
+export type Result = { ok: boolean; error?: string; id?: number; /** Сохранено, но с замечанием */ warning?: string };
 
 const phoneOf = (v: string) => digits(v).slice(-10);
 
@@ -70,10 +70,13 @@ export async function importClientsCsv(formData: FormData): Promise<Result & { c
   if (!text) return { ok: false, error: "Файл пустой" };
 
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length > 5000) return fail("Файл больше 5000 строк — разбейте его на части");
   let created = 0;
   let updated = 0;
   let skipped = 0;
 
+  // Импорт одной транзакцией: ошибка в середине не оставляет половину базы.
+  const run = sqlite.transaction(() => {
   for (const line of lines) {
     const cells = line.split(/[;\t]/).map((c) => c.trim().replace(/^"|"$/g, ""));
     if (/^(имя|name)$/i.test(cells[0] || "")) continue;
@@ -97,6 +100,12 @@ export async function importClientsCsv(formData: FormData): Promise<Result & { c
         .run(name, phone, email, note);
       created += 1;
     }
+  }
+  });
+  try {
+    run();
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "Импорт не удался — изменения отменены");
   }
 
   logAction(me.id, "clients.import", "client", undefined, { created, updated, skipped });
@@ -144,9 +153,12 @@ export async function createClient(formData: FormData): Promise<Result> {
     .get();
 
   const carPlate = plate(String(formData.get("car_plate") || ""));
+  let warning: string | undefined;
   if (carPlate) {
     const busy = db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.plate, carPlate)).get();
-    if (!busy) {
+    if (busy) {
+      warning = `Клиент создан, но номер ${carPlate} уже закреплён за другим клиентом — автомобиль не добавлен. Откройте карточку и привяжите другой номер.`;
+    } else {
       db.insert(vehicles)
         .values({
           clientId: created.id,
@@ -159,9 +171,9 @@ export async function createClient(formData: FormData): Promise<Result> {
     }
   }
 
-  logAction(user.id, "client.create", "client", created.id, { name: parsed.data.name });
+  logAction(user.id, "client.create", "client", created.id, { name: parsed.data.name, warning });
   revalidatePath("/clients");
-  return { ok: true, id: created.id };
+  return { ok: true, id: created.id, warning };
 }
 
 export async function updateClient(id: number, formData: FormData): Promise<Result> {
@@ -184,6 +196,7 @@ export async function updateClient(id: number, formData: FormData): Promise<Resu
   if (orgError) return fail(orgError);
 
   const phone = phoneOf(parsed.data.phone);
+  if (phone.length !== 10) return fail("Телефон должен содержать 10 цифр");
   const busy = db.select({ id: clients.id }).from(clients).where(eq(clients.phone, phone)).get();
   if (busy && busy.id !== id) return fail("Телефон занят другим клиентом");
 
@@ -287,7 +300,12 @@ export async function saveVehicle(clientId: number, vehicleId: number | null, fo
 
   let id = vehicleId;
   if (vehicleId) {
-    db.update(vehicles).set(values).where(eq(vehicles.id, vehicleId)).run();
+    const changed = db
+      .update(vehicles)
+      .set(values)
+      .where(and(eq(vehicles.id, vehicleId), eq(vehicles.clientId, clientId)))
+      .run();
+    if (!changed.changes) return fail("Автомобиль не найден у этого клиента");
   } else {
     const r = db.insert(vehicles).values(values).returning({ id: vehicles.id }).get();
     id = r.id;
@@ -302,7 +320,11 @@ export async function saveVehicle(clientId: number, vehicleId: number | null, fo
 export async function deleteVehicle(clientId: number, vehicleId: number): Promise<Result> {
   const user = await requireUser();
   if (user.role !== "admin") return fail("Удалять автомобили может только администратор");
-  db.delete(vehicles).where(eq(vehicles.id, vehicleId)).run();
+  const removed = db
+    .delete(vehicles)
+    .where(and(eq(vehicles.id, vehicleId), eq(vehicles.clientId, clientId)))
+    .run();
+  if (!removed.changes) return fail("Автомобиль не найден у этого клиента");
   logAction(user.id, "vehicle.delete", "vehicle", vehicleId);
   revalidatePath(`/clients/${clientId}`);
   return { ok: true };
@@ -318,6 +340,16 @@ export async function clientCabinetLink(
   const token = ensureClientToken(clientId);
   logAction(user.id, "client.cabinet_link", "client", clientId);
   return { ok: true, url: `/my/${token}` };
+}
+
+/** Отозвать ссылку кабинета: старый токен перестаёт открываться. */
+export async function revokeClientCabinetLink(clientId: number): Promise<Result> {
+  const user = await requireUser();
+  if (user.role !== "admin") return fail("Отзывает администратор");
+  sqlite.prepare("DELETE FROM client_tokens WHERE client_id = ?").run(clientId);
+  logAction(user.id, "client.cabinet_revoke", "client", clientId);
+  revalidatePath(`/clients/${clientId}`);
+  return { ok: true };
 }
 
 /**

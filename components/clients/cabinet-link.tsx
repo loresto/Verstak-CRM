@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { clientCabinetLink } from "@/app/(app)/clients/actions";
+import { clientCabinetLink, revokeClientCabinetLink } from "@/app/(app)/clients/actions";
 
 /**
  * Личная ссылка клиентского кабинета. Токен создаётся при первом нажатии
@@ -16,6 +16,7 @@ export function CabinetLinkButton({ id }: { id: number }) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [pending, start] = useTransition();
+  const [revoking, startRevoke] = useTransition();
 
   function load() {
     start(async () => {
@@ -33,6 +34,20 @@ export function CabinetLinkButton({ id }: { id: number }) {
       } catch {
         toast.message("Скопируйте ссылку из окна");
       }
+    });
+  }
+
+  function revoke() {
+    if (!confirm("Отозвать ссылку? Старая перестанет открываться, новую можно создать снова.")) return;
+    startRevoke(async () => {
+      const res = await revokeClientCabinetLink(id);
+      if (!res.ok) {
+        toast.error(res.error || "Не удалось отозвать ссылку");
+        return;
+      }
+      setUrl("");
+      setOpen(false);
+      toast.success("Ссылка отозвана");
     });
   }
 
@@ -65,7 +80,10 @@ export function CabinetLinkButton({ id }: { id: number }) {
           <Button onClick={copy} size="sm">
             <Copy className="size-4" /> Скопировать
           </Button>
-          <span className="text-[11.5px] text-muted">Ссылка постоянная, но личная.</span>
+          <span className="text-[11.5px] text-muted">Ссылку можно отозвать в любой момент.</span>
+          <Button onClick={revoke} size="sm" variant="ghost" disabled={revoking} className="ml-auto">
+            Отозвать
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

@@ -7,7 +7,7 @@ import path from "node:path";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { db, documents, orders, orderItems, sqlite } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireAdmin, requireUser, type SessionUser } from "@/lib/auth";
 import { logAction } from "@/lib/audit";
 import { addPayment } from "@/lib/payments";
 import { nextOrderNumber } from "@/lib/queries";
@@ -15,6 +15,7 @@ import { readSettings } from "@/lib/settings";
 import { notifyClient } from "@/lib/notify";
 import { alertClosedWithDebt } from "@/lib/bot/alerts";
 import { isAssignableMaster } from "@/lib/staff";
+import { adjustStockForItem, syncItemStock } from "@/lib/stock";
 import type { Result } from "@/app/(app)/clients/actions";
 
 const orderSchema = z.object({
@@ -38,6 +39,28 @@ function discountOf(raw: { discount?: string; discount_pct?: string }, subtotal:
   return { pct, discount: pct > 0 ? Math.round((subtotal * pct) / 100) : amount };
 }
 
+type Guard = { ok: true } | { ok: false; error: string };
+
+/** Администратор работает со всеми нарядами, мастер — только со своими. */
+function orderAccess(orderId: number, user: SessionUser): Guard {
+  const row = db
+    .select({ masterId: orders.masterId })
+    .from(orders)
+    .where(eq(orders.id, orderId))
+    .get();
+  if (!row) return { ok: false, error: "Наряд не найден" };
+  if (user.role === "master" && row.masterId !== user.id) {
+    return { ok: false, error: "Наряд назначен другому мастеру" };
+  }
+  return { ok: true };
+}
+
+/** Состав и суммы закрытого наряда менять нельзя: документы — снимок. */
+function orderClosed(orderId: number): boolean {
+  const row = db.select({ status: orders.status }).from(orders).where(eq(orders.id, orderId)).get();
+  return row?.status === "closed";
+}
+
 type NewItem = {
   kind: "service" | "part";
   refId: number | null;
@@ -49,6 +72,7 @@ type NewItem = {
 
 export async function createOrder(formData: FormData): Promise<Result> {
   const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Создавать наряды может администратор" };
   const parsed = orderSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message };
   if (!isAssignableMaster(parsed.data.master_id)) {
@@ -125,6 +149,7 @@ export async function createOrder(formData: FormData): Promise<Result> {
 
 export async function updateOrder(id: number, formData: FormData): Promise<Result> {
   const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Менять наряд может администратор" };
   const parsed = orderSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message };
   const d = parsed.data;
@@ -163,7 +188,7 @@ export async function setOrderStatus(id: number, status: string): Promise<Result
   const allowed = ["new", "in_progress", "waiting", "ready", "closed", "canceled"];
   if (!allowed.includes(status)) return { ok: false, error: "Неизвестный статус" };
 
-  if (user.role !== "admin") {
+  if (user.role === "master") {
     const row = db
       .select({ masterId: orders.masterId })
       .from(orders)
@@ -177,8 +202,12 @@ export async function setOrderStatus(id: number, status: string): Promise<Result
   }
 
   const now = new Date().toISOString().slice(0, 19).replace("T", " ");
-  const patch: Record<string, string | null> = { status };
-  if (status === "closed") patch.closedAt = now;
+  // Возврат из «Закрыт» очищает дату закрытия, повторное закрытие её не перезаписывает.
+  const current = db.select({ closedAt: orders.closedAt }).from(orders).where(eq(orders.id, id)).get();
+  const patch: Record<string, string | null> = {
+    status,
+    closedAt: status === "closed" ? (current?.closedAt ?? now) : null,
+  };
   if (status === "in_progress") {
     const o = db.select({ startedAt: orders.startedAt }).from(orders).where(eq(orders.id, id)).get();
     if (!o?.startedAt) patch.startedAt = now;
@@ -198,7 +227,9 @@ export async function addOrderItem(
   orderId: number,
   item: { kind: "service" | "part"; refId: number | null; name: string; qty: number; price: number; cost?: number }
 ): Promise<Result> {
-  await requireUser();
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Менять состав наряда может администратор" };
+  if (orderClosed(orderId)) return { ok: false, error: "Наряд закрыт — состав менять нельзя" };
   if (!item.name?.trim()) return { ok: false, error: "Пустое название" };
   const sort = sqlite
     .prepare("SELECT COALESCE(MAX(sort),0)+1 v FROM order_items WHERE order_id = ?")
@@ -224,13 +255,48 @@ export async function updateOrderItem(
   itemId: number,
   patch: { qty?: number; price?: number; name?: string }
 ): Promise<Result> {
-  await requireUser();
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Менять состав наряда может администратор" };
+  if (orderClosed(orderId)) return { ok: false, error: "Наряд закрыт — состав менять нельзя" };
+  const old = db
+    .select({
+      name: orderItems.name,
+      qty: orderItems.qty,
+      price: orderItems.price,
+      kind: orderItems.kind,
+      refId: orderItems.refId,
+      done: orderItems.done,
+    })
+    .from(orderItems)
+    .where(and(eq(orderItems.id, itemId), eq(orderItems.orderId, orderId)))
+    .get();
+  if (!old) return { ok: false, error: "Позиция не найдена в этом наряде" };
+
   const values: Record<string, string | number> = {};
   if (patch.qty !== undefined) values.qty = Math.max(0.01, Number(patch.qty) || 1);
   if (patch.price !== undefined) values.price = Math.max(0, Number(patch.price) || 0);
   if (patch.name !== undefined && patch.name.trim()) values.name = patch.name.trim().slice(0, 200);
   if (Object.keys(values).length === 0) return { ok: true };
-  db.update(orderItems).set(values).where(eq(orderItems.id, itemId)).run();
+  db.update(orderItems)
+    .set(values)
+    .where(and(eq(orderItems.id, itemId), eq(orderItems.orderId, orderId)))
+    .run();
+
+  // История правок: при споре с клиентом видно, что и на сколько меняли.
+  const changes: Record<string, { from: string | number; to: string | number }> = {};
+  for (const key of ["name", "qty", "price"] as const) {
+    if (values[key] === undefined) continue;
+    if (String(values[key]) !== String(old[key])) changes[key] = { from: old[key], to: values[key] };
+  }
+  if (Object.keys(changes).length) {
+    logAction(user.id, "order.item_update", "order", orderId, { itemId, changes });
+  }
+
+  // Количество уже отмеченной запчасти меняет склад на разницу — остаток не расходится.
+  if (values.qty !== undefined && old.kind === "part" && old.refId && old.done) {
+    syncItemStock(itemId, Number(old.qty) - Number(values.qty), user.id);
+  }
+
   revalidatePath(`/orders/${orderId}`);
   return { ok: true };
 }
@@ -242,6 +308,7 @@ export async function setItemApproval(
   approval: "pending" | "approved" | "declined"
 ): Promise<Result> {
   const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Согласование ведёт администратор" };
   if (!["pending", "approved", "declined"].includes(approval)) {
     return { ok: false, error: "Неизвестное решение по работе" };
   }
@@ -258,8 +325,19 @@ export async function setItemApproval(
 }
 
 export async function removeOrderItem(orderId: number, itemId: number): Promise<Result> {
-  await requireUser();
-  db.delete(orderItems).where(eq(orderItems.id, itemId)).run();
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Менять состав наряда может администратор" };
+  if (orderClosed(orderId)) return { ok: false, error: "Наряд закрыт — состав менять нельзя" };
+  // Отмеченная запчасть возвращается на склад, иначе остаток остаётся списанным.
+  const line = sqlite
+    .prepare("SELECT kind, ref_id, done FROM order_items WHERE id = ? AND order_id = ?")
+    .get(itemId, orderId) as { kind: string; ref_id: number | null; done: number } | undefined;
+  if (line?.kind === "part" && line.ref_id && line.done) {
+    adjustStockForItem(itemId, 1, user.id);
+  }
+  db.delete(orderItems)
+    .where(and(eq(orderItems.id, itemId), eq(orderItems.orderId, orderId)))
+    .run();
   revalidatePath(`/orders/${orderId}`);
   return { ok: true };
 }
@@ -269,7 +347,8 @@ export async function removeOrderItem(orderId: number, itemId: number): Promise<
  * Клиент жмёт кнопку, наряд обновляется, админам приходит уведомление.
  */
 export async function sendApprovalToClient(orderId: number): Promise<Result> {
-  await requireUser();
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Отправляет администратор" };
   const order = sqlite
     .prepare("SELECT id, number, client_id FROM orders WHERE id = ?")
     .get(orderId) as { id: number; number: string; client_id: number | null } | undefined;
@@ -302,7 +381,8 @@ export async function sendApprovalToClient(orderId: number): Promise<Result> {
 
 /** Срок поставки запчастей: клиент видит его в кабинете и получает сообщение. */
 export async function savePartsEta(orderId: number, formData: FormData): Promise<Result> {
-  await requireUser();
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Срок поставки ставит администратор" };
   const eta = String(formData.get("parts_eta") || "").trim().slice(0, 120);
   const order = sqlite.prepare("SELECT client_id FROM orders WHERE id = ?").get(orderId) as
     | { client_id: number | null }
@@ -322,6 +402,7 @@ export async function payOrder(
   method: string
 ): Promise<Result> {
   const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Принимать оплату может администратор" };
   const order = db.select({ paid: orders.paid }).from(orders).where(eq(orders.id, orderId)).get();
   if (!order) return { ok: false, error: "Наряд не найден" };
 
@@ -342,7 +423,7 @@ export async function deleteOrderPhoto(id: number): Promise<Result> {
     .prepare("SELECT id, order_id, file, created_by FROM order_photos WHERE id = ?")
     .get(id) as { id: number; order_id: number; file: string; created_by: number | null } | undefined;
   if (!row) return { ok: false, error: "Фото не найдено" };
-  if (user.role !== "admin" && row.created_by !== user.id) {
+  if (user.role === "master" && row.created_by !== user.id) {
     return { ok: false, error: "Удалить фото может автор или администратор" };
   }
   sqlite.prepare("DELETE FROM order_photos WHERE id = ?").run(id);
@@ -369,8 +450,8 @@ export async function saveAcceptance(
   data: { items: Record<string, boolean>; comment: string }
 ): Promise<Result> {
   const user = await requireUser();
-  const exists = sqlite.prepare("SELECT id FROM orders WHERE id = ?").get(orderId);
-  if (!exists) return { ok: false, error: "Наряд не найден" };
+  const access = orderAccess(orderId, user);
+  if (!access.ok) return access;
   const payload = JSON.stringify({
     items: data.items,
     comment: String(data.comment || "").slice(0, 500),
@@ -386,6 +467,19 @@ export async function saveAcceptance(
 export async function deleteOrder(id: number): Promise<Result> {
   const user = await requireUser();
   if (user.role !== "admin") return { ok: false, error: "Удалять наряды может только администратор" };
+  const pays = sqlite.prepare("SELECT COUNT(*) c FROM payments WHERE order_id = ?").get(id) as { c: number };
+  if (pays.c > 0) {
+    return { ok: false, error: "По наряду есть оплаты — удаление запрещено. Отмените наряд, чтобы сохранить кассу." };
+  }
+  const docs = sqlite.prepare("SELECT COUNT(*) c FROM documents WHERE order_id = ?").get(id) as { c: number };
+  if (docs.c > 0) {
+    return { ok: false, error: "По наряду есть документы — удаление запрещено. Отмените наряд." };
+  }
+  // Запчасти, уже списанные по наряду, возвращаются на склад.
+  const parts = sqlite
+    .prepare("SELECT id FROM order_items WHERE order_id = ? AND kind = 'part' AND done = 1 AND ref_id IS NOT NULL")
+    .all(id) as { id: number }[];
+  for (const p of parts) adjustStockForItem(p.id, 1, user.id);
   db.delete(orders).where(eq(orders.id, id)).run();
   logAction(user.id, "order.delete", "order", id);
   revalidatePath("/orders");
@@ -397,7 +491,7 @@ export async function createDocument(
   orderId: number,
   kind: "act" | "invoice" | "contract" | "upd" | "warranty" | "defect"
 ) {
-  const user = await requireUser();
+  const user = await requireAdmin();
   const s = readSettings();
   const o = sqlite
     .prepare(
@@ -412,6 +506,12 @@ export async function createDocument(
     )
     .get(orderId) as Record<string, unknown> | undefined;
   if (!o) return { ok: false as const, error: "Наряд не найден" };
+
+  // Один документ каждого вида на наряд: повторный клик открывает уже созданный.
+  const existing = sqlite
+    .prepare("SELECT id FROM documents WHERE order_id = ? AND kind = ? ORDER BY id LIMIT 1")
+    .get(orderId, kind) as { id: number } | undefined;
+  if (existing) return { ok: true as const, id: existing.id, already: true as const };
 
   const items = sqlite
     .prepare("SELECT kind, name, qty, price, approval FROM order_items WHERE order_id=? ORDER BY sort,id")
@@ -487,5 +587,6 @@ export async function createDocument(
   logAction(user.id, "document.create", "document", doc.id, { kind, orderId });
   revalidatePath("/documents");
   revalidatePath(`/orders/${orderId}`);
-  redirect(`/documents/${doc.id}`);
+  // Не уводим со страницы наряда: документ остаётся в блоке «Документы» справа.
+  return { ok: true as const, id: doc.id, already: false as const };
 }
