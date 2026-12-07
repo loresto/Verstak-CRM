@@ -9,8 +9,9 @@ import {
   Clock,
   Car,
   ChevronRight,
+  Bookmark,
 } from "lucide-react";
-import { dashboard } from "@/lib/queries";
+import { dashboard, savedViews, stuckOrders } from "@/lib/queries";
 import { currentUser } from "@/lib/auth";
 import { money, fmtPhone } from "@/lib/utils";
 import { fmtDate, fmtTime } from "@/lib/date";
@@ -36,6 +37,8 @@ export default async function DashboardPage() {
   const user = await currentUser();
   if (user?.role === "master") redirect("/work");
   const d = dashboard();
+  const views = savedViews("");
+  const stuck = stuckOrders(3);
   const maxBar = Math.max(1, ...d.week.map((w) => w.total));
   const weekTotal = d.week.reduce((s, w) => s + Number(w.total || 0), 0);
   const firstName = (user?.name || "").split(" ")[0];
@@ -182,8 +185,57 @@ export default async function DashboardPage() {
               ))}
             </div>
           </Card>
+
+          {views.length ? (
+            <Card className="p-5">
+              <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+                <Bookmark className="size-4 text-muted" /> Выборки
+              </h2>
+              <div className="mt-3 space-y-0.5">
+                {views.slice(0, 6).map((v) => (
+                  <Link
+                    key={v.id}
+                    href={v.href}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[12.5px] text-muted transition hover:bg-surface-muted hover:text-ink"
+                  >
+                    <span className="truncate">{v.name}</span>
+                    <ChevronRight className="size-3.5 shrink-0 opacity-60" />
+                  </Link>
+                ))}
+              </div>
+            </Card>
+          ) : null}
         </div>
       </div>
+
+      {stuck.length ? (
+        <Card className="overflow-hidden">
+          <div className="flex items-center justify-between p-5 pb-3">
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+              <Clock className="size-4 text-warning" /> Требуют внимания
+            </h2>
+            <Link href="/stuck" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand hover:underline">
+              Все <ChevronRight className="size-3.5" />
+            </Link>
+          </div>
+          <div className="divide-y divide-line border-t border-line">
+            {stuck.map((o) => (
+              <Link
+                key={o.id}
+                href={`/orders/${o.id}`}
+                className="flex items-center gap-3 px-5 py-2.5 transition-colors hover:bg-surface-hover"
+              >
+                <span className="w-20 shrink-0 font-mono text-[12px] text-muted">{o.number}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-medium">{o.client_name || "—"}</p>
+                  <p className="truncate text-[11.5px] text-muted">{o.reason}</p>
+                </div>
+                <span className="shrink-0 text-[11.5px] text-warning">{o.idle_days} дн.</span>
+              </Link>
+            ))}
+          </div>
+        </Card>
+      ) : null}
 
       <Card>
         <div className="flex items-center justify-between p-5 pb-3">

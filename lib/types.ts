@@ -29,6 +29,11 @@ export type OrderRow = {
   done_count: number;
   docs_count: number;
   parts_eta: string | null;
+  /** Исходный наряд, если это гарантийный случай. */
+  warranty_of: number | null;
+  warranty_number: string | null;
+  /** Клиент сообщил об оплате с публичной страницы. */
+  pay_claimed_at: string | null;
 };
 
 export type OrderItemRow = {
@@ -46,6 +51,8 @@ export type OrderItemRow = {
   done_by: number | null;
   /** Решение клиента: pending | approved | declined */
   approval: string;
+  /** 1 — позиция по гарантии, клиент не платит. */
+  warranty: number;
 };
 
 export type OrderFull = OrderRow & { items: OrderItemRow[] };
@@ -99,12 +106,16 @@ export type ClientRow = {
   contact_name: string | null;
   discount_pct: number;
   favorite: number;
+  /** Теги через запятую. */
+  tags: string | null;
   created_at: string;
   cars_count: number;
   cars: string | null;
   orders_count: number;
   last_visit: string | null;
   total_paid: number;
+  /** Непогашенный остаток по всем нарядам клиента. */
+  debt: number;
 };
 
 export type VehicleRow = {

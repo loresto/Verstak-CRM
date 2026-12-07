@@ -5,6 +5,7 @@ import { findFreeSlots, postsFromSettings } from "@/lib/slots";
 import { fmtDate, fmtDayLong, fmtTime } from "@/lib/date";
 import { notifyAdminMax, sendClientMax } from "@/lib/notify";
 import { notifyMasterBooking } from "@/lib/bot/booking-notify";
+import { mastersAbsentOn } from "@/lib/queries";
 import { digits, plate as normPlate } from "@/lib/utils";
 import type { FreeSlot } from "@/lib/types";
 
@@ -143,7 +144,10 @@ export function bookOnline(input: OnlineBookingInput): OnlineBookingResult {
   const post = freePost(startAt, duration);
   if (!post) return { ok: false, error: "На это время все посты заняты. Выберите другое окно" };
 
-  const master = activeMasters().find((m) => !busy("master_id", m.id, startAt, duration));
+  const absent = mastersAbsentOn(input.date);
+  const master = activeMasters().find(
+    (m) => !absent.includes(m.id) && !busy("master_id", m.id, startAt, duration)
+  );
   if (!master) return { ok: false, error: "На это время мастера заняты. Выберите другое окно" };
 
   // Клиент: из кабинета по токену, иначе по телефону (как раньше).

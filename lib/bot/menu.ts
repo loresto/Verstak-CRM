@@ -31,14 +31,14 @@ export const MENU_ROWS: MaxButton[][] = [
   [{ type: "request_contact", text: "📱 Подтвердить номер" }],
 ];
 
-/** Меню мастера: работы, зарплата, приём — и выход в клиентское меню. */
+/** Меню мастера: день, работы, зарплата — и выход в клиентское меню. */
 export const MASTER_ROWS: MaxButton[][] = [
   [
+    { type: "callback", text: "📆 Мой день", payload: "cmd:мой день" },
     { type: "callback", text: "🧰 Мои работы", payload: "cmd:мои работы" },
-    { type: "callback", text: "💰 Зарплата", payload: "cmd:моя зарплата" },
   ],
   [
-    { type: "callback", text: "📅 Мой приём", payload: "cmd:мои записи" },
+    { type: "callback", text: "💰 Зарплата", payload: "cmd:моя зарплата" },
     { type: "callback", text: "⬅️ Меню клиента", payload: "cmd:клиент" },
   ],
 ];
@@ -79,7 +79,10 @@ function roleRows(userId?: string): MaxButton[][] {
     .prepare("SELECT 1 FROM users WHERE max_id = ? AND active = 1 LIMIT 1")
     .get(userId);
   if (staff) {
-    rows.push([{ type: "callback", text: "🧰 Мои работы", payload: "cmd:мои работы" }]);
+    rows.push([
+      { type: "callback", text: "📆 Мой день", payload: "cmd:мой день" },
+      { type: "callback", text: "🧰 Мои работы", payload: "cmd:мои работы" },
+    ]);
   }
   return rows;
 }

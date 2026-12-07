@@ -24,6 +24,9 @@ import {
   History,
   Sun,
   Gauge,
+  BarChart3,
+  AlertCircle,
+  CalendarOff,
   StickyNote,
   LayoutGrid,
   User,
@@ -52,7 +55,10 @@ const items: NavItem[] = [
   { href: "/", label: "Обзор", icon: LayoutDashboard, adminOnly: true },
   { href: "/me", label: "Кабинет", masterLabel: "Мой кабинет", icon: User },
   { href: "/bookings", label: "Записи", icon: CalendarDays },
+  { href: "/schedule", label: "График", icon: CalendarOff, adminOnly: true, managerOk: true },
+  { href: "/analytics", label: "Аналитика", icon: BarChart3, adminOnly: true, managerOk: true },
   { href: "/orders", label: "Заказ-наряды", shortLabel: "Наряды", icon: ClipboardList },
+  { href: "/stuck", label: "Требуют внимания", shortLabel: "Внимание", icon: AlertCircle },
   { href: "/work", label: "Выполнение работ", shortLabel: "Работы", icon: ListChecks },
   { href: "/shift", label: "Смена", shortLabel: "Смена", icon: Sun },
   { href: "/notes", label: "Заметки", shortLabel: "Заметки", icon: StickyNote },
@@ -146,10 +152,11 @@ export function Sidebar({ user, org }: { user: SessionUser; org: string }) {
 }
 
 const DRAWER_GROUPS = [
-  { label: "Деньги", hrefs: ["/cash", "/salary", "/profit", "/documents"] },
+  { label: "Работа", hrefs: ["/stuck"] },
+  { label: "Деньги", hrefs: ["/cash", "/salary", "/profit", "/analytics", "/documents"] },
   { label: "Клиенты", hrefs: ["/clients", "/maintenance", "/broadcast"] },
   { label: "Бот и ИИ", hrefs: ["/bot", "/assistant"] },
-  { label: "Система", hrefs: ["/catalog", "/load", "/history", "/services", "/settings"] },
+  { label: "Система", hrefs: ["/catalog", "/load", "/schedule", "/history", "/services", "/settings"] },
 ];
 
 const MOBILE_ORDER: Record<SessionUser["role"], string[]> = {

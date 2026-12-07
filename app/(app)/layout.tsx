@@ -7,6 +7,9 @@ import { navCounts } from "@/lib/queries";
 import { maybeDailyBackup } from "@/lib/backup";
 import { MobileNav, Sidebar } from "@/components/nav";
 import { QuickKeys } from "@/components/quick-keys";
+import { GlobalSearch } from "@/components/global-search";
+import { SystemStatus } from "@/components/system-status";
+import { maybeAlertHealth } from "@/lib/health";
 import { Button } from "@/components/ui/button";
 
 const MONTHS = [
@@ -20,6 +23,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (!user) redirect("/login");
   // Ежедневная копия не должна зависеть от запущенного бота: делаем при первом входе за день.
   void maybeDailyBackup().catch(() => undefined);
+  // Если бот или печать отвалились — предупредим админа в MAX (не чаще раза в 6 часов).
+  void maybeAlertHealth().catch(() => undefined);
   const s = readSettings(["org_name"]);
   const now = new Date();
   const today = `${DAYS[now.getDay()]}, ${now.getDate()} ${MONTHS[now.getMonth()]}`;
@@ -38,6 +43,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
           <p className="hidden text-[13px] text-muted first-letter:uppercase lg:block">{today}</p>
           <div className="flex items-center gap-2">
+            {user.role !== "master" ? <SystemStatus /> : null}
+            <GlobalSearch />
             <Button asChild size="sm" variant="secondary" className="hidden sm:inline-flex">
               <Link href="/orders">Все наряды</Link>
             </Button>

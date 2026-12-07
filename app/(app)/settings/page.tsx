@@ -246,6 +246,19 @@ export default async function SettingsPage({
                   <Input name="maint_months" type="number" min={1} max={60} defaultValue={s.maint_months} />
                 </Field>
               </div>
+              <Field
+                label="Скидка без администратора, %"
+                hint="Больше лимита скидку может поставить только администратор. 0 — скидки согласуются всегда"
+              >
+                <Input
+                  name="max_discount_pct"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  defaultValue={s.max_discount_pct}
+                />
+              </Field>
               <Button type="submit" disabled={!isAdmin}>{isAdmin ? "Сохранить" : "Только администратор"}</Button>
             </form>
           </Card>

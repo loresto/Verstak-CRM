@@ -12,7 +12,14 @@ import { BROADCAST_TEMPLATES, PLACEHOLDERS } from "@/lib/broadcast";
 import { sendBroadcast, type BroadcastResult } from "@/app/(app)/broadcast/actions";
 import { cn } from "@/lib/utils";
 
-export function BroadcastComposer({ counts }: { counts: Record<BroadcastKind, number> }) {
+export function BroadcastComposer({
+  counts,
+  target,
+}: {
+  counts: Record<BroadcastKind, number>;
+  /** Адресная рассылка: конкретные клиенты из списка. */
+  target?: { ids: number[]; count: number };
+}) {
   const [kind, setKind] = useState<BroadcastKind>("ready");
   const [template, setTemplate] = useState(BROADCAST_TEMPLATES[0].key);
   const [text, setText] = useState(BROADCAST_TEMPLATES[0].text);
@@ -21,7 +28,7 @@ export function BroadcastComposer({ counts }: { counts: Record<BroadcastKind, nu
   const router = useRouter();
 
   const audience = BROADCAST_KINDS.find((k) => k.value === kind);
-  const recipients = counts[kind] ?? 0;
+  const recipients = target ? target.count : counts[kind] ?? 0;
 
   function pick(key: string) {
     setTemplate(key);
@@ -38,6 +45,7 @@ export function BroadcastComposer({ counts }: { counts: Record<BroadcastKind, nu
       fd.set("kind", kind);
       fd.set("template", template);
       fd.set("text", text);
+      if (target) fd.set("clients", target.ids.join(","));
       const res = await sendBroadcast(fd);
       setResult(res);
       if (res.ok) {
@@ -83,15 +91,23 @@ export function BroadcastComposer({ counts }: { counts: Record<BroadcastKind, nu
       </div>
 
       <div className="mt-4 grid gap-4 grid-cols-1 sm:grid-cols-2">
-        <Field label="Аудитория" hint={audience?.hint}>
-          <Select value={kind} onChange={(e) => setKind(e.target.value as BroadcastKind)}>
-            {BROADCAST_KINDS.map((k) => (
-              <option key={k.value} value={k.value}>
-                {k.label} — {counts[k.value] ?? 0}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {target ? (
+          <Field label="Аудитория" hint="Клиенты, отмеченные в списке на странице «Клиенты»">
+            <div className="flex h-9 items-center rounded-lg border border-line bg-surface-hover px-3 text-[12.5px]">
+              Выбрано клиентов: {target.count} из {target.ids.length}
+            </div>
+          </Field>
+        ) : (
+          <Field label="Аудитория" hint={audience?.hint}>
+            <Select value={kind} onChange={(e) => setKind(e.target.value as BroadcastKind)}>
+              {BROADCAST_KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.label} — {counts[k.value] ?? 0}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         <div className="text-[11.5px] text-muted">
           <p className="mb-1.5 font-medium text-ink">Подстановки</p>
           <div className="flex flex-wrap gap-1">

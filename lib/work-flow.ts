@@ -10,6 +10,7 @@ import { notifyAdminMax, notifyClient } from "@/lib/notify";
 import { adjustStockForItem } from "@/lib/stock";
 import { money } from "@/lib/utils";
 import { todayISO } from "@/lib/date";
+import { payButtons } from "@/lib/pay";
 
 export type WorkActor = { id: number; name: string; role: string };
 
@@ -145,7 +146,7 @@ export async function toggleItemDone(itemId: number, actor: WorkActor): Promise<
         `🚗 Ваш автомобиль${ctx.plate ? ` ${ctx.plate}` : ""} готов к выдаче.\n` +
           `Наряд № ${ctx.number}, к оплате ${money(Math.max(0, stats.sum))}.\n` +
           `Приезжайте в рабочее время — машина ждёт вас.`,
-        { dedupeKey: `ready:${ctx.order_id}` }
+        { dedupeKey: `ready:${ctx.order_id}`, buttons: payButtons(stats.sum) }
       );
     }
   } else if (ctx.notified_ready) {

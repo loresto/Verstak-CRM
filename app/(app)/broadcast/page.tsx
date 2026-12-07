@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { MessageSquare, Send, Bot } from "lucide-react";
 import { currentUser } from "@/lib/auth";
-import { broadcastCounts, broadcastHistory, broadcastReach, carsInWork } from "@/lib/queries";
+import { broadcastCounts, broadcastHistory, broadcastReach, carsInWork, clientsWithMax } from "@/lib/queries";
 import { BROADCAST_KINDS } from "@/lib/constants";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -15,7 +15,19 @@ import { fmtDateTime } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
 
-export default async function BroadcastPage() {
+export default async function BroadcastPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ clients?: string }>;
+}) {
+  const sp = await searchParams;
+  // Адресная рассылка: id приходят из списка клиентов через «В рассылку».
+  const targetIds = (sp.clients || "")
+    .split(",")
+    .map((v) => Number(v))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .slice(0, 500);
+  const targetCount = clientsWithMax(targetIds);
   const me = await currentUser();
   if (!me) redirect("/login");
   if (me.role !== "admin") redirect("/work");
@@ -42,7 +54,10 @@ export default async function BroadcastPage() {
 
       <div className="grid gap-4 grid-cols-1 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <BroadcastComposer counts={counts} />
+          <BroadcastComposer
+            counts={counts}
+            target={targetIds.length ? { ids: targetIds, count: targetCount } : undefined}
+          />
           <CarsInWork cars={cars} />
         </div>
 

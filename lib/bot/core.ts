@@ -15,7 +15,6 @@ import { panelRow, setPanelMode, type BotMode } from "@/lib/bot/panel";
 import {
   cancelStaffBind,
   confirmStaffBind,
-  masterBookings,
   masterGreeting,
   masterSalary,
   masterWorks,
@@ -30,6 +29,7 @@ import { notifyAdminMax, notifyClient } from "@/lib/notify";
 import { addWaitlist, bookFromWaitlist, dropWaitlist, offerFreedSlot } from "@/lib/waitlist";
 import { phoneFromVerifiedMaxContact } from "@/lib/bot/contact";
 import { notifyMasterBooking } from "@/lib/bot/booking-notify";
+import { masterDay, masterNoShow, masterSetOrderStatus, masterTakeBooking } from "@/lib/bot/master-day";
 import { alertLateCancel } from "@/lib/bot/alerts";
 import { linkClientByToken } from "@/lib/bot/client-link";
 import { askClientName, awaitingClientName, looksLikeName, saveClientName } from "@/lib/bot/register";
@@ -610,6 +610,30 @@ async function handleCallback(update: MaxUpdate): Promise<void> {
     return;
   }
 
+  // Мастер отмечает приём машины, неявку и статус наряда — без сайта.
+  if (
+    payload.startsWith("mst:take:") ||
+    payload.startsWith("mst:miss:") ||
+    payload.startsWith("mst:start:") ||
+    payload.startsWith("mst:ready:")
+  ) {
+    const staff = staffByMaxId(String(userId));
+    if (!staff) return;
+    const [kind, rawId] = payload.slice(4).split(":");
+    const id = Number(rawId);
+    const res =
+      kind === "take"
+        ? masterTakeBooking(id, staff)
+        : kind === "miss"
+          ? masterNoShow(id, staff)
+          : masterSetOrderStatus(id, staff, kind === "start" ? "in_progress" : "ready");
+    const panel = masterDay(staff.id, res.note || (res.ok ? undefined : res.error));
+    setPanelMode(String(userId), String(chatId), "master");
+    await sendReply(String(chatId), panel.text, String(userId), panel.rows, "master");
+    log(String(chatId), "out", panel.text);
+    return;
+  }
+
   // Мастер получил уведомление о записи и ответил кнопкой («✅ В курсе» / «⚠️ Не смогу»).
   if (payload.startsWith("mst:ok:") || payload.startsWith("mst:no:")) {
     const staff = staffByMaxId(String(userId));
@@ -752,7 +776,7 @@ async function handleMessage(m: {
     }
     if (mode === "master" && staff) {
       setPanelMode(userId, chatId, "master");
-      const panel = masterWorks(staff.id);
+      const panel = masterDay(staff.id);
       await sendReply(chatId, panel.text, userId, panel.rows, "master");
       log(String(chatId), "out", panel.text);
       return;
@@ -801,10 +825,16 @@ async function handleMessage(m: {
       log(String(chatId), "out", reply);
       return;
     }
-    if (key === "мои записи" && mode === "master") {
-      const reply = masterBookings(staff.id);
-      await sendReply(chatId, reply, userId, undefined, "master");
-      log(String(chatId), "out", reply);
+    if (
+      key === "мой день" ||
+      key === "мой приём" ||
+      key === "мой прием" ||
+      (key === "мои записи" && mode === "master")
+    ) {
+      setPanelMode(userId, chatId, "master");
+      const panel = masterDay(staff.id);
+      await sendReply(chatId, panel.text, userId, panel.rows, "master");
+      log(String(chatId), "out", panel.text);
       return;
     }
   }
@@ -897,18 +927,30 @@ async function handleMessage(m: {
 
   // 0. Оценка после ремонта: клиент просто отвечает цифрой 1–5.
   const score = /^\s*([1-5])\s*[.!]?\s*$/.exec(text);
-  if (score && saveRating(String(userId), Number(score[1]))) {
-    // Хорошая оценка — просим отзыв на карте; плохая — тихо сообщаем руководителю.
-    const reviewUrl = (s.review_url || "").trim();
-    const reply =
-      score && Number(score[1]) <= 3
-        ? `Спасибо за честную оценку — передали руководителю, разберёмся и перезвоним.`
-        : `Спасибо за оценку! ${reviewUrl ? "Будем благодарны за отзыв — это помогает другим водителям нас найти." : `Передали её мастерам и руководителю «${s.org_name}».`}`;
+  const rated = score ? saveRating(String(userId), Number(score[1])) : null;
+  if (rated) {
+    // Хорошая оценка — просим отзыв на карте; плохая — сразу руководителю в MAX.
+    // Если ссылка на отзывы не задана, берём карточку организации в Яндекс Картах.
+    const reviewUrl = (s.review_url || s.org_maps_url || "").trim();
+    const low = rated.score <= 3;
+    if (low) {
+      await notifyAdminMax(
+        `⚠️ Клиент поставил ${rated.score} из 5` +
+          `${rated.clientName ? ` — ${rated.clientName}` : ""}` +
+          `${rated.orderNumber ? `, наряд № ${rated.orderNumber}` : ""}` +
+          `${rated.phone ? `, тел. ${fmtPhone(rated.phone)}` : ""}.\n` +
+          "Позвоните: недовольство лучше разобрать сразу, пока клиент не ушёл к другим.",
+        rated.orderId ? `rating-low:${rated.orderId}` : undefined
+      );
+    }
+    const reply = low
+      ? `Спасибо за честную оценку — передали руководителю, разберёмся и перезвоним.`
+      : `Спасибо за оценку! ${reviewUrl ? "Будем благодарны за отзыв — это помогает другим водителям нас найти." : `Передали её мастерам и руководителю «${s.org_name}».`}`;
     await sendReply(
       chatId,
       reply,
       userId,
-      score && Number(score[1]) >= 4 && reviewUrl
+      !low && reviewUrl
         ? [[{ type: "link", text: "⭐ Оставить отзыв", url: reviewUrl }]]
         : undefined,
       mode

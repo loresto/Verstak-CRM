@@ -21,6 +21,7 @@ export function OrderItems({
   discount,
   total,
   paid,
+  suggestions,
 }: {
   orderId: number;
   items: OrderItemRow[];
@@ -30,6 +31,8 @@ export function OrderItems({
   discount: number;
   total: number;
   paid: number;
+  /** Чего обычно делают на такой машине — из прошлых нарядов. */
+  suggestions?: { name: string; price: number; uses: number }[];
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -53,6 +56,23 @@ export function OrderItems({
         cost: tab === "part" ? (base as { cost: number }).cost : 0,
       });
       if (!res.ok) { toast.error(res.error || "Не добавилось"); return; }
+      router.refresh();
+    });
+  }
+
+  function addSuggestion(s: { name: string; price: number }) {
+    start(async () => {
+      const res = await addOrderItem(orderId, {
+        kind: "service",
+        refId: null,
+        name: s.name,
+        qty: 1,
+        price: s.price,
+      });
+      if (!res.ok) {
+        toast.error(res.error || "Не добавилось");
+        return;
+      }
       router.refresh();
     });
   }
@@ -147,6 +167,25 @@ export function OrderItems({
               ))}
         </Select>
       </div>
+
+      {suggestions && suggestions.length ? (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface-hover/60 px-4 py-2.5">
+          <span className="mr-0.5 text-[11.5px] text-muted">Часто делают:</span>
+          {suggestions.map((s) => (
+            <button
+              key={s.name}
+              type="button"
+              disabled={pending}
+              onClick={() => addSuggestion(s)}
+              title={`Добавить из истории · ${s.uses} раз`}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-[11.5px] text-muted transition hover:border-brand/40 hover:text-brand"
+            >
+              <span className="max-w-[190px] truncate">{s.name}</span>
+              <span className="tabular-nums text-muted-soft">{s.price.toLocaleString("ru-RU")} ₽</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {items.length === 0 ? (
         <p className="p-5 text-[12.5px] text-muted">Позиций нет — добавьте работу или запчасть.</p>

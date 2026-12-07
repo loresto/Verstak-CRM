@@ -68,9 +68,20 @@ export const BROADCAST_KINDS = [
   { value: "active", label: "В работе", hint: "Все клиенты с активными нарядами" },
   { value: "tires", label: "Шиномонтаж", hint: "Кто уже делал шины — сезонная рассылка" },
   { value: "inactive", label: "Давно не были", hint: "Нет нарядов больше 180 дней" },
+  { value: "one_visit", label: "Были один раз", hint: "Ровно один наряд за всё время — самый конверсионный список для возврата" },
+  { value: "vip", label: "Крупный чек", hint: "Оплатили от 30 000 ₽ — премиальные работы и персональное предложение" },
+  { value: "debt", label: "С долгом", hint: "Есть непогашенный остаток по наряду — вежливое напоминание" },
   { value: "all", label: "Все клиенты", hint: "Все, у кого есть привязка к MAX" },
 ] as const;
 
 export type BroadcastKind = (typeof BROADCAST_KINDS)[number]["value"];
 
 export const DURATIONS = [30, 60, 90, 120, 180, 240, 480];
+
+/** Чек-лист контроля качества перед выдачей: без всех пунктов наряд не закрыть. */
+export const QUALITY_ITEMS = [
+  { key: "tools", label: "Инструмент убран, диагностика вытащена" },
+  { key: "bolts", label: "Проверена затяжка болтов" },
+  { key: "test_drive", label: "Тест-драйв выполнен" },
+  { key: "old_parts", label: "Старые запчасти в машине" },
+] as const;

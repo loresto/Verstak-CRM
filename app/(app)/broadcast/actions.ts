@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { readSettings } from "@/lib/settings";
 import { maxSend } from "@/lib/max";
 import { logAction } from "@/lib/audit";
-import { BROADCAST_KINDS, broadcastRecipients } from "@/lib/queries";
+import { BROADCAST_KINDS, broadcastRecipients, broadcastRecipientsByIds } from "@/lib/queries";
 import { renderTemplate, type RenderContext } from "@/lib/broadcast";
 import type { Result } from "@/app/(app)/clients/actions";
 
@@ -39,9 +39,20 @@ export async function sendBroadcast(formData: FormData): Promise<BroadcastResult
   if (text.length < 3) return { ok: false, error: "Текст сообщения пустой" };
   if (text.length > 3500) return { ok: false, error: "Слишком длинное сообщение (до 3500 символов)" };
 
-  const all = broadcastRecipients(kind);
+  // Адресная рассылка из списка клиентов: фильтруем по выбранным id.
+  const targetIds = String(formData.get("clients") || "")
+    .split(",")
+    .map((v) => Number(v))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .slice(0, 500);
+  const all = targetIds.length ? broadcastRecipientsByIds(targetIds) : broadcastRecipients(kind);
   if (!all.length) {
-    return { ok: false, error: "Нет получателей: ни у одного клиента нет привязки к MAX-боту" };
+    return {
+      ok: false,
+      error: targetIds.length
+        ? "У выбранных клиентов нет привязки к MAX-боту"
+        : "Нет получателей: ни у одного клиента нет привязки к MAX-боту",
+    };
   }
   const recipients = all.slice(0, BATCH_LIMIT);
   const skipped = all.length - recipients.length;

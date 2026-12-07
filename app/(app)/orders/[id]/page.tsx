@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Camera, Car, ShieldCheck, User, Wrench, CalendarClock, Gauge, FileText, Printer, Stethoscope, ClipboardList } from "lucide-react";
-import { getOrder, listClientOptions, listMasters, listParts, listServices } from "@/lib/queries";
+import { getOrder, historyWorks, listClientOptions, listMasters, listParts, listServices } from "@/lib/queries";
 import { sqlite } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
@@ -22,6 +22,11 @@ import { Acceptance, type AcceptanceData } from "@/components/orders/acceptance"
 import { DefectApprovals } from "@/components/orders/defect-approvals";
 import { SendApprovalButton } from "@/components/orders/send-approval";
 import { PartsEta } from "@/components/orders/parts-eta";
+import { QualityChecklist } from "@/components/orders/quality-checklist";
+import { DamageMap, type Damage } from "@/components/orders/damage-map";
+import { PayLink } from "@/components/orders/pay-link";
+import { WarrantyButton } from "@/components/orders/warranty-button";
+import { checklistDone } from "@/lib/checklist";
 import { SectionNav, type SectionItem } from "@/components/section-nav";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +38,8 @@ const ORDER_SECTIONS: SectionItem[] = [
   { id: "defect", label: "Согласование" },
   { id: "photos", label: "Фото" },
   { id: "acceptance", label: "Приёмка" },
+  { id: "damage", label: "Повреждения" },
+  { id: "quality", label: "Выдача" },
   { id: "payment", label: "Оплата" },
   { id: "docs", label: "Документы" },
   { id: "diag", label: "Диагностика" },
@@ -74,6 +81,18 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   }
 
   const due = Math.max(0, order.total - order.paid);
+  const checklist = checklistDone(order.id);
+  const damages = sqlite
+    .prepare("SELECT id, x, y, kind, note FROM order_damages WHERE order_id = ? ORDER BY id")
+    .all(order.id) as Damage[];
+  const payToken = (
+    sqlite.prepare("SELECT pay_token FROM orders WHERE id = ?").get(order.id) as
+      | { pay_token: string | null }
+      | undefined
+  )?.pay_token ?? null;
+  // Мастер отмечает качество и повреждения только в своём наряде; оплату и гарантию ведёт приёмщик.
+  const canEditOrder = Boolean(user) && (user!.role !== "master" || order.master_id === user!.id);
+  const canManage = Boolean(user) && user!.role !== "master";
 
   return (
     <div className="space-y-5">
@@ -169,6 +188,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               discount={order.discount}
               total={order.total}
               paid={order.paid}
+              suggestions={historyWorks(order.make, order.model)}
             />
           </Card>
 
@@ -211,9 +231,59 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               <Acceptance orderId={order.id} data={acceptance} />
             </div>
           </Card>
+
+          <Card id="damage" className="scroll-mt-[124px] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4">
+              <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+                <Car className="size-4 text-muted" /> Повреждения при приёмке
+              </h2>
+              <span className="text-[11.5px] text-muted">Схема кузова: нажмите на место</span>
+            </div>
+            <div className="p-4">
+              <DamageMap orderId={order.id} damages={damages} canEdit={canEditOrder} />
+            </div>
+          </Card>
+
+          <Card id="quality" className="scroll-mt-[124px] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4">
+              <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+                <ShieldCheck className="size-4 text-muted" /> Контроль качества перед выдачей
+              </h2>
+              <span className="text-[11.5px] text-muted">Без чек-листа наряд не закрыть</span>
+            </div>
+            <div className="p-4">
+              <QualityChecklist orderId={order.id} done={checklist} canEdit={canEditOrder} />
+            </div>
+          </Card>
         </div>
 
         <div className="space-y-4">
+          <Card id="warranty" className="scroll-mt-[124px] p-5">
+            <h2 className="text-[15px] font-semibold">Гарантия</h2>
+            {order.warranty_of ? (
+              <div className="mt-2 space-y-2">
+                <p className="rounded-xl bg-info-soft px-3 py-2 text-[12.5px] text-info">
+                  Это гарантийный случай.
+                </p>
+                {order.warranty_number ? (
+                  <Link href={`/orders/${order.warranty_of}`} className="text-[12.5px] font-medium text-brand hover:underline">
+                    Исходный наряд № {order.warranty_number}
+                  </Link>
+                ) : null}
+              </div>
+            ) : canManage ? (
+              <div className="mt-2">
+                <p className="mb-2 text-[11.5px] text-muted">
+                  Клиент вернулся с той же неисправностью? Создайте повторный наряд по гарантии: те же работы,
+                  цена 0 ₽.
+                </p>
+                <WarrantyButton orderId={order.id} />
+              </div>
+            ) : (
+              <p className="mt-2 text-[12.5px] text-muted">Наряд без гарантийных работ.</p>
+            )}
+          </Card>
+
           <Card id="payment" className="scroll-mt-[124px] p-5">
             <h2 className="text-[15px] font-semibold">Оплата</h2>
             <div className="mt-3 space-y-2 text-[13px]">
@@ -255,6 +325,9 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
                 Наряд оплачен полностью
               </p>
             )}
+            {due > 0 ? (
+              <PayLink orderId={order.id} token={payToken} claimedAt={order.pay_claimed_at} canEdit={canManage} />
+            ) : null}
           </Card>
 
           <Card id="parts-eta" className="scroll-mt-[124px] p-4">

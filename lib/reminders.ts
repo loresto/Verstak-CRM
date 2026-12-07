@@ -261,21 +261,48 @@ export async function runReminders(): Promise<ReminderResult> {
   return result;
 }
 
-/** Сохранить оценку клиента (ответ цифрой в MAX). */
-export function saveRating(maxUserId: string, score: number): boolean {
+export type SavedRating = {
+  orderId: number;
+  orderNumber: string | null;
+  clientId: number | null;
+  clientName: string | null;
+  phone: string | null;
+  score: number;
+};
+
+/** Сохранить оценку клиента (ответ цифрой в MAX) и вернуть, к какому наряду она относится. */
+export function saveRating(maxUserId: string, score: number): SavedRating | null {
   const pending = sqlite
     .prepare(
-      `SELECT r.id FROM ratings r
+      `SELECT r.id, r.order_id, r.client_id, c.name AS client_name, c.phone, o.number AS order_number
+       FROM ratings r
        JOIN clients c ON c.id = r.client_id
        JOIN bot_links l ON l.phone = c.phone
+       LEFT JOIN orders o ON o.id = r.order_id
        WHERE l.max_user_id = ? AND r.score IS NULL
          AND r.created_at >= datetime('now','localtime','-7 day')
        ORDER BY r.id DESC LIMIT 1`
     )
-    .get(maxUserId) as { id: number } | undefined;
-  if (!pending) return false;
+    .get(maxUserId) as
+    | {
+        id: number;
+        order_id: number | null;
+        client_id: number | null;
+        client_name: string | null;
+        phone: string | null;
+        order_number: string | null;
+      }
+    | undefined;
+  if (!pending) return null;
   sqlite
     .prepare("UPDATE ratings SET score = ?, answered_at = datetime('now','localtime') WHERE id = ?")
     .run(score, pending.id);
-  return true;
+  return {
+    orderId: Number(pending.order_id) || 0,
+    orderNumber: pending.order_number,
+    clientId: pending.client_id,
+    clientName: pending.client_name,
+    phone: pending.phone,
+    score,
+  };
 }

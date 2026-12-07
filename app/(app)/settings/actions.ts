@@ -98,10 +98,15 @@ export async function saveServiceLimits(formData: FormData) {
     .split(/[,\s]+/)
     .map((v) => Number(v))
     .filter((n) => Number.isInteger(n) && n > 0 && n <= 20);
+  const rawDiscount = Number(formData.get("max_discount_pct"));
   setSettings({
     posts: [...new Set(posts)].sort((a, b) => a - b).join(",") || "1,2",
     maint_km: String(Math.max(1000, Number(formData.get("maint_km")) || 10000)),
     maint_months: String(Math.min(60, Math.max(1, Number(formData.get("maint_months")) || 12))),
+    // Пустое поле — прежний лимит 10%, а не нулевая скидка для всех.
+    max_discount_pct: String(
+      Number.isFinite(rawDiscount) ? Math.min(100, Math.max(0, rawDiscount)) : 10
+    ),
   });
   logAction(user.id, "settings.limits");
   revalidatePath("/settings");

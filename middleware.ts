@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-// /book — публичная онлайн-запись, /my — клиентский кабинет по личному токену.
-const PUBLIC = ["/login", "/api/bot/webhook", "/api/health", "/book", "/my"];
+// /book — публичная онлайн-запись, /my — клиентский кабинет по личному токену,
+// /pay — оплата наряда по ссылке (токен в адресе, без входа в CRM).
+const PUBLIC = ["/login", "/api/bot/webhook", "/api/health", "/book", "/my", "/pay"];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;

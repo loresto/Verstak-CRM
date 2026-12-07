@@ -10,6 +10,7 @@ import { logAction } from "@/lib/audit";
 import { nextOrderNumber } from "@/lib/queries";
 import { isAssignableMaster } from "@/lib/staff";
 import { findFreeSlots, nearestSlotHint, postsFromSettings } from "@/lib/slots";
+import { mastersAbsentOn } from "@/lib/queries";
 import { readSettings } from "@/lib/settings";
 import type { FreeSlot } from "@/lib/types";
 import { notifyMasterBooking } from "@/lib/bot/booking-notify";
@@ -114,6 +115,10 @@ export async function createBooking(formData: FormData): Promise<Result> {
   if (!isAssignableMaster(d.master_id)) {
     return { ok: false, error: "Запись можно поставить только мастеру — выберите мастера из списка" };
   }
+  // Отпуск и выходные мастера: запись на эти дни не ставим.
+  if (mastersAbsentOn(d.date).includes(d.master_id)) {
+    return { ok: false, error: "Мастер отсутствует в этот день — выберите другого или другую дату" };
+  }
   const posts = postsFromSettings();
   if (!posts.includes(d.post)) {
     return { ok: false, error: `Пост ${d.post} недоступен: в сервисе посты ${posts.join(", ")}` };
@@ -171,6 +176,10 @@ export async function updateBooking(id: number, formData: FormData): Promise<Res
   const startAt = `${d.date}T${d.time}`;
   if (!isAssignableMaster(d.master_id)) {
     return { ok: false, error: "Запись можно поставить только мастеру — выберите мастера из списка" };
+  }
+  // Отпуск и выходные мастера: запись на эти дни не ставим.
+  if (mastersAbsentOn(d.date).includes(d.master_id)) {
+    return { ok: false, error: "Мастер отсутствует в этот день — выберите другого или другую дату" };
   }
   const posts = postsFromSettings();
   if (!posts.includes(d.post)) {

@@ -26,7 +26,18 @@ const clientSchema = z.object({
   legal_address: z.string().trim().max(300).optional().or(z.literal("")),
   contact_name: z.string().trim().max(120).optional().or(z.literal("")),
   discount_pct: z.coerce.number().min(0).max(100).optional().or(z.literal(0)),
+  tags: z.string().trim().max(200).optional().or(z.literal("")),
 });
+
+/** Теги приводим к виду «такси, корпоративный»: без дублей и пустых кусков. */
+function normalizeTags(raw: unknown): string | null {
+  const parts = String(raw || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const unique = [...new Set(parts)].slice(0, 10);
+  return unique.length ? unique.join(", ") : null;
+}
 
 function orgFields(v: z.infer<typeof clientSchema>) {
   const inn = digits(v.inn);
@@ -128,6 +139,7 @@ export async function createClient(formData: FormData): Promise<Result> {
     legal_address: formData.get("legal_address") || "",
     contact_name: formData.get("contact_name") || "",
     discount_pct: formData.get("discount_pct") || 0,
+    tags: formData.get("tags") || "",
   });
   if (!parsed.success) return fail(parsed.error.issues[0]?.message || "Проверьте поля");
   const orgError = orgFields(parsed.data);
@@ -147,6 +159,7 @@ export async function createClient(formData: FormData): Promise<Result> {
       email: parsed.data.email || null,
       note: parsed.data.note || null,
       discountPct: Number(parsed.data.discount_pct) || 0,
+      tags: normalizeTags(parsed.data.tags),
       ...orgValues(parsed.data),
     })
     .returning({ id: clients.id })
@@ -190,6 +203,7 @@ export async function updateClient(id: number, formData: FormData): Promise<Resu
     legal_address: formData.get("legal_address") || "",
     contact_name: formData.get("contact_name") || "",
     discount_pct: formData.get("discount_pct") || 0,
+    tags: formData.get("tags") || "",
   });
   if (!parsed.success) return fail(parsed.error.issues[0]?.message || "Проверьте поля");
   const orgError = orgFields(parsed.data);
@@ -207,6 +221,7 @@ export async function updateClient(id: number, formData: FormData): Promise<Resu
       email: parsed.data.email || null,
       note: parsed.data.note || null,
       discountPct: Number(parsed.data.discount_pct) || 0,
+      tags: normalizeTags(parsed.data.tags),
       ...orgValues(parsed.data),
     })
     .where(eq(clients.id, id))

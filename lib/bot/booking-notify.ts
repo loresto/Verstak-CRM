@@ -60,11 +60,11 @@ export async function notifyMasterBooking(
 
   const buttons: MaxButton[][] =
     event === "canceled"
-      ? [[{ type: "callback", text: "📅 Мой приём", payload: "cmd:мои записи" }]]
+      ? [[{ type: "callback", text: "📆 Мой день", payload: "cmd:мой день" }]]
       : [
           [{ type: "callback", text: "✅ В курсе", payload: `mst:ok:${row.id}` }],
           [
-            { type: "callback", text: "📅 Мой приём", payload: "cmd:мои записи" },
+            { type: "callback", text: "📆 Мой день", payload: "cmd:мой день" },
             { type: "callback", text: "⚠️ Не смогу", payload: `mst:no:${row.id}` },
           ],
         ];

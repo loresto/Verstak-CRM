@@ -22,12 +22,22 @@ export type ClientTableRow = {
   cars: string | null;
   orders_count: number;
   total_paid: number;
+  debt: number;
+  tags: string | null;
   last_visit: string | null;
   favorite: number | boolean;
 };
 
 /** Список клиентов: галочки для удаления пачкой, поиск и вся статистика — в одной таблице. */
-export function ClientsTable({ rows, canDelete }: { rows: ClientTableRow[]; canDelete: boolean }) {
+export function ClientsTable({
+  rows,
+  canDelete,
+  canBroadcast,
+}: {
+  rows: ClientTableRow[];
+  canDelete: boolean;
+  canBroadcast: boolean;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState<number[]>([]);
   const [pending, start] = useTransition();
@@ -76,6 +86,22 @@ export function ClientsTable({ rows, canDelete }: { rows: ClientTableRow[]; canD
           </Button>
           <Button
             size="sm"
+            variant="secondary"
+            onClick={() => window.open(`/api/clients/export?ids=${picked.join(",")}`, "_blank")}
+          >
+            Экспорт выбранных
+          </Button>
+          {canBroadcast ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => router.push(`/broadcast?clients=${picked.join(",")}`)}
+            >
+              В рассылку
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
             variant="danger-ghost"
             className="ml-auto"
             onClick={remove}
@@ -108,6 +134,7 @@ export function ClientsTable({ rows, canDelete }: { rows: ClientTableRow[]; canD
             <th>Автомобили</th>
             <th className="text-right">Визитов</th>
             <th className="text-right">Оплачено</th>
+            <th className="text-right">Долг</th>
             <th>Последний визит</th>
           </tr>
         </THead>
@@ -144,6 +171,19 @@ export function ClientsTable({ rows, canDelete }: { rows: ClientTableRow[]; canD
                   ) : c.note ? (
                     <p className="max-w-[220px] truncate text-[11.5px] text-muted">{c.note}</p>
                   ) : null}
+                  {c.tags ? (
+                    <p className="mt-1 flex flex-wrap gap-1">
+                      {c.tags
+                        .split(",")
+                        .map((t) => t.trim())
+                        .filter(Boolean)
+                        .map((t) => (
+                          <span key={t} className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-[10px] text-muted">
+                            {t}
+                          </span>
+                        ))}
+                    </p>
+                  ) : null}
                 </td>
                 <td className="whitespace-nowrap text-[12.5px] text-muted">
                   {c.phone ? (
@@ -163,6 +203,9 @@ export function ClientsTable({ rows, canDelete }: { rows: ClientTableRow[]; canD
                 </td>
                 <td className="text-right tabular-nums">{c.orders_count}</td>
                 <td className="text-right tabular-nums">{money(c.total_paid)}</td>
+                <td className="text-right tabular-nums">
+                  {c.debt > 0 ? <span className="text-danger">{money(c.debt)}</span> : <span className="text-muted">—</span>}
+                </td>
                 <td className="whitespace-nowrap text-[12.5px] text-muted">
                   {c.last_visit ? fmtDate(c.last_visit) : "—"}
                 </td>

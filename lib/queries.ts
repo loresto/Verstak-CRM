@@ -14,6 +14,8 @@ import type {
 const ORDER_FIELDS = `
   o.id, o.number, o.status, o.complaint, o.note, o.mileage, o.discount, o.discount_pct, o.paid,
   o.payment, o.created_at, o.started_at, o.closed_at, o.client_id, o.vehicle_id, o.master_id, o.parts_eta,
+  o.warranty_of, o.pay_claimed_at,
+  (SELECT w.number FROM orders w WHERE w.id = o.warranty_of) AS warranty_number,
   c.name AS client_name, c.phone AS client_phone,
   v.plate, v.make, v.model,
   u.name AS master_name, u.color AS master_color,
@@ -28,7 +30,21 @@ export function listOrders(opts: {
   q?: string;
   status?: string;
   masterId?: number;
+  noMaster?: boolean;
   clientId?: number;
+  /** Только с непогашенным остатком. */
+  unpaid?: boolean;
+  /** Только полностью оплаченные. */
+  paid?: boolean;
+  /** Период по дате создания наряда, YYYY-MM-DD. */
+  from?: string;
+  to?: string;
+  /** Поиск по названию работы или запчасти в наряде. */
+  item?: string;
+  /** Ожидают запчасть: статус «ожидание» или указан срок поставки. */
+  waitingParts?: boolean;
+  /** Без единого документа (акт, счёт и т.д.). */
+  noDocs?: boolean;
   limit?: number;
 } = {}): OrderRow[] {
   const where: string[] = [];
@@ -44,14 +60,40 @@ export function listOrders(opts: {
     where.push("o.master_id = ?");
     args.push(opts.masterId);
   }
+  if (opts.noMaster) where.push("o.master_id IS NULL");
   if (opts.clientId) {
     where.push("o.client_id = ?");
     args.push(opts.clientId);
   }
+  // Итог и долг считает вьюха order_due — в orders отдельных колонок total/paid нет.
+  if (opts.unpaid) where.push("EXISTS (SELECT 1 FROM order_due d WHERE d.order_id = o.id AND d.due > 0)");
+  if (opts.paid)
+    where.push(
+      "EXISTS (SELECT 1 FROM order_due d WHERE d.order_id = o.id AND d.total > 0) AND NOT EXISTS (SELECT 1 FROM order_due d WHERE d.order_id = o.id AND d.due > 0)"
+    );
+  if (opts.from) {
+    where.push("date(o.created_at) >= date(?)");
+    args.push(opts.from);
+  }
+  if (opts.to) {
+    where.push("date(o.created_at) <= date(?)");
+    args.push(opts.to);
+  }
+  if (opts.waitingParts) {
+    where.push("(o.status = 'waiting' OR (o.parts_eta IS NOT NULL AND TRIM(o.parts_eta) <> ''))");
+  }
+  if (opts.noDocs) where.push("NOT EXISTS (SELECT 1 FROM documents d WHERE d.order_id = o.id)");
+  if (opts.item?.trim()) {
+    const like = `%${opts.item.trim()}%`;
+    where.push("EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.name LIKE ?)");
+    args.push(like);
+  }
   if (opts.q?.trim()) {
     const like = `%${opts.q.trim()}%`;
-    where.push("(o.number LIKE ? OR c.name LIKE ? OR c.phone LIKE ? OR v.plate LIKE ? OR v.make LIKE ?)");
-    args.push(like, like, like, like, like);
+    where.push(
+      "(o.number LIKE ? OR c.name LIKE ? OR c.phone LIKE ? OR v.plate LIKE ? OR v.make LIKE ? OR v.vin LIKE ?)"
+    );
+    args.push(like, like, like, like, like, like);
   }
   const sql = `SELECT ${ORDER_FIELDS}
     FROM orders o
@@ -178,8 +220,52 @@ function withBookingWorks(rows: BookingRow[]): BookingRow[] {
   });
 }
 
-export function listClients(q?: string, opts: { favorites?: boolean } = {}): ClientRow[] {
+export function listClients(
+  q?: string,
+  opts: {
+    favorites?: boolean;
+    /** Только клиенты с непогашенным долгом по нарядам. */
+    debt?: boolean;
+    /** Не приезжали столько дней (или не было визитов вовсе). */
+    staleDays?: number;
+    kind?: "person" | "company";
+    /** Фильтр по тегу: такси, корпоративный и т.п. */
+    tag?: string;
+    sort?: "name" | "visit" | "paid" | "orders";
+  } = {}
+): ClientRow[] {
   const like = `%${(q || "").trim()}%`;
+  const where: string[] = ["(? = 0 OR c.favorite = 1)", "(? = '' OR c.kind = ?)"];
+  const args: unknown[] = [opts.favorites ? 1 : 0, opts.kind || "", opts.kind || ""];
+  where.push(
+    "(? = '%%' OR c.name LIKE ? OR c.phone LIKE ? OR c.tags LIKE ? OR\n           EXISTS (SELECT 1 FROM vehicles v WHERE v.client_id = c.id AND (v.plate LIKE ? OR v.vin LIKE ?)))"
+  );
+  args.push(like, like, like, like, like, like);
+  if (opts.tag) {
+    where.push("c.tags LIKE ?");
+    args.push(`%${opts.tag}%`);
+  }
+  if (opts.debt) {
+    where.push(
+      "EXISTS (SELECT 1 FROM order_due d JOIN orders o ON o.id = d.order_id WHERE o.client_id = c.id AND d.due > 0)"
+    );
+  }
+  if (opts.staleDays) {
+    // Считаем по дате последнего наряда: «не были N дней» — повод позвонить и напомнить о ТО.
+    const modifier = `-${Math.max(1, Math.round(opts.staleDays))} days`;
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM orders o WHERE o.client_id = c.id AND date(o.created_at) >= date('now','localtime', ?))"
+    );
+    args.push(modifier);
+  }
+  const orderBy =
+    opts.sort === "visit"
+      ? "last_visit IS NULL, last_visit DESC, c.name"
+      : opts.sort === "paid"
+        ? "total_paid DESC, c.name"
+        : opts.sort === "orders"
+          ? "orders_count DESC, c.name"
+          : "c.favorite DESC, c.name";
   return sqlite
     .prepare(
       `SELECT c.*,
@@ -187,14 +273,149 @@ export function listClients(q?: string, opts: { favorites?: boolean } = {}): Cli
         (SELECT group_concat(v.plate, ' · ') FROM vehicles v WHERE v.client_id = c.id) AS cars,
         (SELECT COUNT(*) FROM orders o WHERE o.client_id = c.id) AS orders_count,
         (SELECT MAX(o.created_at) FROM orders o WHERE o.client_id = c.id) AS last_visit,
-        (SELECT COALESCE(SUM(o.paid),0) FROM orders o WHERE o.client_id = c.id) AS total_paid
+        (SELECT COALESCE(SUM(o.paid),0) FROM orders o WHERE o.client_id = c.id) AS total_paid,
+        (SELECT COALESCE(SUM(d.due),0) FROM order_due d JOIN orders o ON o.id = d.order_id WHERE o.client_id = c.id) AS debt
        FROM clients c
-       WHERE (? = 0 OR c.favorite = 1)
-         AND (? = '%%' OR c.name LIKE ? OR c.phone LIKE ? OR
-           EXISTS (SELECT 1 FROM vehicles v WHERE v.client_id = c.id AND v.plate LIKE ?))
-       ORDER BY c.favorite DESC, c.name`
+       WHERE ${where.join(" AND ")}
+       ORDER BY ${orderBy}`
     )
-    .all(opts.favorites ? 1 : 0, like, like, like, like) as ClientRow[];
+    .all(...(args as never[])) as ClientRow[];
+}
+
+export type AbsenceRow = {
+  id: number;
+  user_id: number;
+  user_name: string;
+  date_from: string;
+  date_to: string;
+  kind: "vacation" | "sick" | "off";
+  note: string | null;
+  created_at: string;
+};
+
+/** Отсутствия мастеров: будущие и текущие, сначала ближайшие. */
+export function staffAbsences(limit = 100): AbsenceRow[] {
+  return sqlite
+    .prepare(
+      `SELECT a.*, u.name AS user_name FROM staff_absences a
+         JOIN users u ON u.id = a.user_id
+        WHERE a.date_to >= date('now','localtime','-30 days')
+        ORDER BY a.date_from, u.name LIMIT ?`
+    )
+    .all(limit) as AbsenceRow[];
+}
+
+/** Кого нет в указанный день — для записи и подбора мастера. */
+export function mastersAbsentOn(dateIso: string): number[] {
+  const rows = sqlite
+    .prepare("SELECT user_id FROM staff_absences WHERE date_from <= ? AND date_to >= ?")
+    .all(dateIso, dateIso) as { user_id: number }[];
+  return rows.map((r) => r.user_id);
+}
+
+/**
+ * Что обычно делают на такой машине: работы из прошлых нарядов по модели,
+ * если по ней нет истории — по марке. Средняя цена и число случаев.
+ */
+export function historyWorks(
+  make: string | null,
+  model: string | null,
+  limit = 6
+): { name: string; price: number; uses: number }[] {
+  const byModel = model?.trim() || "";
+  const byMake = make?.trim() || "";
+  if (!byModel && !byMake) return [];
+  return sqlite
+    .prepare(
+      `SELECT i.name, ROUND(AVG(i.price)) AS price, COUNT(*) AS uses
+         FROM order_items i
+         JOIN orders o ON o.id = i.order_id
+         JOIN vehicles v ON v.id = o.vehicle_id
+        WHERE i.kind = 'service'
+          AND ((? <> '' AND v.model LIKE ?) OR (? <> '' AND v.make LIKE ?))
+        GROUP BY i.name
+        ORDER BY uses DESC, price DESC LIMIT ?`
+    )
+    .all(byModel, `%${byModel}%`, byMake, `%${byMake}%`, limit) as {
+    name: string;
+    price: number;
+    uses: number;
+  }[];
+}
+
+/** Теги клиентов с количеством — для строки фильтров. */
+export function clientTags(): { tag: string; count: number }[] {
+  const rows = sqlite
+    .prepare("SELECT tags FROM clients WHERE tags IS NOT NULL AND TRIM(tags) <> ''")
+    .all() as { tags: string }[];
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    for (const raw of r.tags.split(",")) {
+      const tag = raw.trim();
+      if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "ru"));
+}
+
+/** Сохранённые выборки для раздела (`/clients`, `/orders`). */
+export function savedViews(prefix: string): { id: number; name: string; href: string; created_by: number | null }[] {
+  return sqlite
+    .prepare("SELECT id, name, href, created_by FROM saved_views WHERE href LIKE ? ORDER BY id DESC")
+    .all(`${prefix}%`) as { id: number; name: string; href: string; created_by: number | null }[];
+}
+
+/** Сколько из выбранных клиентов привязаны к MAX — для адресной рассылки. */
+export function clientsWithMax(ids: number[]): number {
+  if (!ids.length) return 0;
+  const mark = ids.map(() => "?").join(",");
+  const row = sqlite
+    .prepare(
+      `SELECT COUNT(*) AS c FROM clients c JOIN bot_links b ON b.phone = c.phone WHERE c.id IN (${mark})`
+    )
+    .get(...(ids as never[])) as { c: number };
+  return row.c;
+}
+
+/** Получатели адресной рассылки — только выбранные клиенты с привязкой к MAX. */
+export function broadcastRecipientsByIds(ids: number[]): BroadcastRecipient[] {
+  if (!ids.length) return [];
+  const mark = ids.map(() => "?").join(",");
+  const carExpr = `trim(coalesce(v.plate,'') || ' ' || trim(coalesce(v.make,'') || ' ' || coalesce(v.model,'')))`;
+  return sqlite
+    .prepare(
+      `SELECT c.id AS client_id, c.name AS client_name, c.phone, b.max_user_id,
+              o.id AS order_id, o.number AS order_number, v.plate, ${carExpr} AS car,
+              COALESCE((SELECT SUM(i.qty * i.price) FROM order_items i WHERE i.order_id = o.id), 0) - o.discount AS total,
+              o.status
+         FROM clients c
+         JOIN bot_links b ON b.phone = c.phone
+         LEFT JOIN orders o ON o.id = (
+           SELECT o2.id FROM orders o2 WHERE o2.client_id = c.id ORDER BY o2.id DESC LIMIT 1
+         )
+         LEFT JOIN vehicles v ON v.id = o.vehicle_id
+        WHERE c.id IN (${mark})
+        ORDER BY c.name`
+    )
+    .all(...(ids as never[])) as BroadcastRecipient[];
+}
+
+/** Счётчики для вкладок-фильтров: сколько клиентов с долгом, без визитов и компаний. */
+export function clientFilterCounts(): { debt: number; stale: number; company: number } {
+  return sqlite
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM clients c
+          WHERE EXISTS (SELECT 1 FROM order_due d JOIN orders o ON o.id = d.order_id
+            WHERE o.client_id = c.id AND d.due > 0)) AS debt,
+        (SELECT COUNT(*) FROM clients c
+          WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.client_id = c.id
+            AND date(o.created_at) >= date('now','localtime','-90 days'))) AS stale,
+        (SELECT COUNT(*) FROM clients WHERE kind = 'company') AS company`
+    )
+    .get() as { debt: number; stale: number; company: number };
 }
 
 export function getClient(id: number): ClientRow | null {
@@ -205,7 +426,8 @@ export function getClient(id: number): ClientRow | null {
         (SELECT group_concat(v.plate, ' · ') FROM vehicles v WHERE v.client_id = c.id) AS cars,
         (SELECT COUNT(*) FROM orders o WHERE o.client_id = c.id) AS orders_count,
         (SELECT MAX(o.created_at) FROM orders o WHERE o.client_id = c.id) AS last_visit,
-        (SELECT COALESCE(SUM(o.paid),0) FROM orders o WHERE o.client_id = c.id) AS total_paid
+        (SELECT COALESCE(SUM(o.paid),0) FROM orders o WHERE o.client_id = c.id) AS total_paid,
+        (SELECT COALESCE(SUM(d.due),0) FROM order_due d JOIN orders o ON o.id = d.order_id WHERE o.client_id = c.id) AS debt
        FROM clients c WHERE c.id = ?`
     )
     .get(id) as ClientRow | undefined;
@@ -593,6 +815,55 @@ export function broadcastRecipients(kind: BroadcastKind): BroadcastRecipient[] {
       .all() as BroadcastRecipient[];
   }
 
+  if (kind === "one_visit") {
+    return sqlite
+      .prepare(
+        `SELECT c.id AS client_id, c.name AS client_name, c.phone, b.max_user_id,
+                NULL AS order_id, NULL AS order_number, NULL AS plate, NULL AS car, NULL AS total, NULL AS status
+         FROM clients c
+         JOIN bot_links b ON b.phone = c.phone
+         WHERE (SELECT COUNT(*) FROM orders o WHERE o.client_id = c.id AND o.status <> 'canceled') = 1
+         ORDER BY c.name`
+      )
+      .all() as BroadcastRecipient[];
+  }
+
+  if (kind === "vip") {
+    return sqlite
+      .prepare(
+        `SELECT c.id AS client_id, c.name AS client_name, c.phone, b.max_user_id,
+                NULL AS order_id, NULL AS order_number, NULL AS plate, NULL AS car, NULL AS total, NULL AS status
+         FROM clients c
+         JOIN bot_links b ON b.phone = c.phone
+         WHERE (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.client_id = c.id) >= 30000
+         ORDER BY (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.client_id = c.id) DESC`
+      )
+      .all() as BroadcastRecipient[];
+  }
+
+  if (kind === "debt") {
+    return sqlite
+      .prepare(
+        `SELECT c.id AS client_id, c.name AS client_name, c.phone, b.max_user_id,
+                (SELECT o2.id FROM orders o2 WHERE o2.client_id = c.id AND o2.status <> 'canceled'
+                  ORDER BY o2.id DESC LIMIT 1) AS order_id,
+                (SELECT o2.number FROM orders o2 WHERE o2.client_id = c.id AND o2.status <> 'canceled'
+                  ORDER BY o2.id DESC LIMIT 1) AS order_number,
+                NULL AS plate, NULL AS car,
+                (SELECT COALESCE(SUM(d.due),0) FROM order_due d JOIN orders o2 ON o2.id = d.order_id
+                  WHERE o2.client_id = c.id AND o2.status <> 'canceled') AS total,
+                NULL AS status
+         FROM clients c
+         JOIN bot_links b ON b.phone = c.phone
+         WHERE EXISTS (
+           SELECT 1 FROM order_due d JOIN orders o2 ON o2.id = d.order_id
+           WHERE o2.client_id = c.id AND o2.status <> 'canceled' AND d.due > 0
+         )
+         ORDER BY total DESC`
+      )
+      .all() as BroadcastRecipient[];
+  }
+
   if (kind === "inactive") {
     return sqlite
       .prepare(
@@ -632,6 +903,34 @@ export function broadcastCounts(): Record<BroadcastKind, number> {
   const out = {} as Record<BroadcastKind, number>;
   for (const k of BROADCAST_KINDS) out[k.value] = broadcastRecipients(k.value).length;
   return out;
+}
+
+export type RatingEntry = {
+  id: number;
+  score: number;
+  answered_at: string | null;
+  client_id: number | null;
+  client_name: string | null;
+  order_id: number | null;
+  order_number: string | null;
+  master_name: string | null;
+};
+
+/** Последние оценки клиентов: низкий балл — это звонок, а не только статистика. */
+export function recentRatings(limit = 8): RatingEntry[] {
+  return sqlite
+    .prepare(
+      `SELECT r.id, r.score, r.answered_at, r.client_id, c.name AS client_name,
+              r.order_id, o.number AS order_number, u.name AS master_name
+       FROM ratings r
+       LEFT JOIN clients c ON c.id = r.client_id
+       LEFT JOIN orders o ON o.id = r.order_id
+       LEFT JOIN users u ON u.id = o.master_id
+       WHERE r.score IS NOT NULL
+       ORDER BY r.id DESC
+       LIMIT ?`
+    )
+    .all(Math.min(50, Math.max(1, limit))) as RatingEntry[];
 }
 
 export function broadcastHistory(limit = 20) {
@@ -780,4 +1079,54 @@ export function profitByCategory(month: string) {
        ORDER BY gross DESC`
     )
     .all(month) as { category: string; gross: number; cost: number; salary: number }[];
+}
+
+/* ── Зависшие наряды ──────────────────────────────────────────────────── */
+
+export type StuckOrder = {
+  id: number;
+  number: string;
+  status: string;
+  client_name: string | null;
+  plate: string | null;
+  master_name: string | null;
+  parts_eta: string | null;
+  idle_days: number;
+  reason: string;
+};
+
+/**
+ * Наряды без движения: не начатые, застрявшие в работе, ждущие запчасть
+ * или готовые, но не выданные. «Движение» — любая запись в журнале по наряду.
+ */
+export function stuckOrders(limit = 50): StuckOrder[] {
+  const rows = sqlite
+    .prepare(
+      `SELECT o.id, o.number, o.status, o.parts_eta,
+              c.name AS client_name, v.plate, u.name AS master_name,
+              CAST(julianday('now','localtime') - julianday(COALESCE(
+                (SELECT MAX(a.created_at) FROM audit_log a
+                  WHERE a.entity = 'order' AND a.entity_id = o.id),
+                o.created_at)) AS INTEGER) AS idle_days
+         FROM orders o
+         LEFT JOIN clients c ON c.id = o.client_id
+         LEFT JOIN vehicles v ON v.id = o.vehicle_id
+         LEFT JOIN users u ON u.id = o.master_id
+        WHERE o.status IN ('new', 'in_progress', 'waiting', 'ready')
+        ORDER BY idle_days DESC, o.id DESC`
+    )
+    .all() as Omit<StuckOrder, "reason">[];
+
+  const limits: Record<string, number> = { new: 2, in_progress: 5, waiting: 5, ready: 2 };
+  const reasonOf = (r: (typeof rows)[number]): string => {
+    if (r.status === "new") return "Не начат";
+    if (r.status === "in_progress") return "В работе без движения";
+    if (r.status === "ready") return "Готов, но не выдан";
+    return r.parts_eta ? `Ждёт запчасть: ${r.parts_eta}` : "Ждёт запчасть без срока";
+  };
+
+  return rows
+    .filter((r) => Number(r.idle_days) >= (limits[r.status] ?? 3))
+    .slice(0, limit)
+    .map((r) => ({ ...r, idle_days: Number(r.idle_days), reason: reasonOf(r) }));
 }

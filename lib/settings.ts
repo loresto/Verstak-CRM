@@ -51,6 +51,8 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   pay_sbp_link: "",
   /** Печатать QR оплаты в документах: 1 — да, 0 — нет */
   pay_qr_docs: "0",
+  /** Скидка в наряде без администратора: больше лимита согласует только админ */
+  max_discount_pct: "10",
   backup_keep_days: "30",
   digest_morning: "1",
   digest_weekly: "1",
@@ -73,6 +75,7 @@ export const SETTING_DEFAULTS: Record<string, string> = {
   /** Отдельный принтер для актов и счетов А4; пусто — общий print_printer. */
   print_printer_a4: "",
   print_agent_seen: "",
+  health_alert_at: "",
   /** Время последнего запуска агента из CRM — защита от двойного старта */
   print_agent_started: "",
   bot_persona:

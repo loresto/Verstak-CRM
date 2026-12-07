@@ -5,14 +5,17 @@ import { redirect } from "next/navigation";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
-import { db, documents, orders, orderItems, sqlite } from "@/lib/db";
-import { requireAdmin, requireUser, type SessionUser } from "@/lib/auth";
+import { randomUUID } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import { db, documents, orderDamages, orders, orderItems, sqlite } from "@/lib/db";
+import { requireAdmin, requireStaff, requireUser, type SessionUser } from "@/lib/auth";
+import { queueDocumentPrint } from "@/app/(app)/documents/actions";
 import { logAction } from "@/lib/audit";
 import { addPayment } from "@/lib/payments";
 import { nextOrderNumber } from "@/lib/queries";
 import { readSettings } from "@/lib/settings";
-import { notifyClient } from "@/lib/notify";
+import { notifyAdminMax, notifyClient } from "@/lib/notify";
+import { checklistComplete, QUALITY_ITEMS } from "@/lib/checklist";
 import { alertClosedWithDebt } from "@/lib/bot/alerts";
 import { isAssignableMaster } from "@/lib/staff";
 import { adjustStockForItem, syncItemStock } from "@/lib/stock";
@@ -37,6 +40,26 @@ function discountOf(raw: { discount?: string; discount_pct?: string }, subtotal:
   const pct = Math.min(100, Math.max(0, Number(raw.discount_pct) || 0));
   const amount = Math.min(Math.max(0, subtotal), Math.max(0, Number(raw.discount) || 0));
   return { pct, discount: pct > 0 ? Math.round((subtotal * pct) / 100) : amount };
+}
+
+/**
+ * Скидка сверх лимита — только администратор: тихая уступка съедает маржу,
+ * а в прибыли это видно уже после закрытия месяца.
+ */
+function discountLimitError(
+  user: SessionUser,
+  pct: number,
+  discount: number,
+  subtotal: number
+): string | null {
+  if (user.role === "admin") return null;
+  const limit = Math.min(
+    100,
+    Math.max(0, Number(readSettings(["max_discount_pct"]).max_discount_pct) || 0)
+  );
+  const effective = pct > 0 ? pct : subtotal > 0 ? Math.round((discount / subtotal) * 100) : 0;
+  if (effective <= limit) return null;
+  return `Скидка ${effective}% больше лимита ${limit}% — её согласует администратор`;
 }
 
 type Guard = { ok: true } | { ok: false; error: string };
@@ -101,10 +124,10 @@ export async function createOrder(formData: FormData): Promise<Result> {
   if (items.length === 0) return { ok: false, error: "Добавьте хотя бы одну работу или запчасть" };
 
   const d = parsed.data;
-  const { pct, discount } = discountOf(
-    d,
-    items.reduce((s, i) => s + i.qty * i.price, 0)
-  );
+  const subtotal = items.reduce((s, i) => s + i.qty * i.price, 0);
+  const { pct, discount } = discountOf(d, subtotal);
+  const limitError = discountLimitError(user, pct, discount, subtotal);
+  if (limitError) return { ok: false, error: limitError };
   const id = db.transaction((tx) => {
     const row = tx
       .insert(orders)
@@ -162,6 +185,8 @@ export async function updateOrder(id: number, formData: FormData): Promise<Resul
     .prepare("SELECT COALESCE(SUM(qty * price), 0) AS s FROM order_items WHERE order_id = ?")
     .get(id) as { s: number };
   const { pct, discount } = discountOf(d, sub.s);
+  const limitError = discountLimitError(user, pct, discount, sub.s);
+  if (limitError) return { ok: false, error: limitError };
 
   db.update(orders)
     .set({
@@ -199,6 +224,11 @@ export async function setOrderStatus(id: number, status: string): Promise<Result
     if (!["in_progress", "ready"].includes(status)) {
       return { ok: false, error: "Мастер может только начать работу или отметить готовность" };
     }
+  }
+
+  // Перед выдачей — чек-лист качества: так возвраты не уходят клиенту незамеченными.
+  if (status === "closed" && !checklistComplete(id)) {
+    return { ok: false, error: "Сначала отметьте контроль качества: раздел «Выдача» в наряде" };
   }
 
   const now = new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -589,4 +619,282 @@ export async function createDocument(
   revalidatePath(`/orders/${orderId}`);
   // Не уводим со страницы наряда: документ остаётся в блоке «Документы» справа.
   return { ok: true as const, id: doc.id, already: false as const };
+}
+
+/** Отмеченные в списке наряды: без дублей и ограничения на размер пачки. */
+function bulkIds(fd: FormData): number[] {
+  return [...new Set(fd.getAll("ids").map((v) => Number(v)))]
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .slice(0, 200);
+}
+
+/** Массово сменить мастера у отмеченных нарядов. */
+export async function bulkChangeMaster(formData: FormData): Promise<void> {
+  const me = await requireStaff();
+  if (me.role === "master") return;
+  const masterId = Number(formData.get("master_id"));
+  if (!isAssignableMaster(masterId)) return;
+  const ids = bulkIds(formData);
+  if (!ids.length) return;
+
+  db.update(orders).set({ masterId }).where(inArray(orders.id, ids)).run();
+  logAction(me.id, "orders.bulk_master", undefined, undefined, { ids, masterId });
+  revalidatePath("/orders");
+}
+
+/** Массово создать акты (уже созданные не дублируются). */
+export async function bulkCreateActs(formData: FormData): Promise<void> {
+  const me = await requireAdmin();
+  const ids = bulkIds(formData);
+  if (!ids.length) return;
+  let created = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    const res = await createDocument(id, "act");
+    const already = res.ok && "already" in res && res.already === true;
+    if (res.ok && !already) created += 1;
+    else skipped += 1;
+  }
+  logAction(me.id, "orders.bulk_acts", undefined, undefined, { ids, created, skipped });
+  revalidatePath("/orders");
+  revalidatePath("/documents");
+}
+
+/** Массово поставить акты в очередь печати (создавая недостающие). */
+export async function bulkPrintActs(formData: FormData): Promise<void> {
+  const me = await requireStaff();
+  if (me.role === "master") return;
+  const ids = bulkIds(formData);
+  if (!ids.length) return;
+
+  let queued = 0;
+  let failed = 0;
+  for (const id of ids) {
+    const doc = await createDocument(id, "act");
+    if (!doc.ok) {
+      failed += 1;
+      continue;
+    }
+    const print = await queueDocumentPrint(doc.id);
+    if (print.ok) queued += 1;
+    else failed += 1;
+  }
+  logAction(me.id, "orders.bulk_print_acts", undefined, undefined, { ids, queued, failed });
+  revalidatePath("/orders");
+  revalidatePath("/documents");
+}
+
+/* ── Гарантия ─────────────────────────────────────────────────────────── */
+
+/**
+ * Гарантийный случай: новый наряд по тому же клиенту и машине, со ссылкой
+ * на исходный. Работы копируются с нулевой ценой — платит сервис, а не клиент.
+ */
+export async function createWarrantyOrder(
+  orderId: number
+): Promise<{ ok: boolean; error?: string; id?: number }> {
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Гарантийный случай оформляет администратор" };
+
+  const src = db.select().from(orders).where(eq(orders.id, orderId)).get();
+  if (!src) return { ok: false, error: "Наряд не найден" };
+  if (src.warrantyOf) return { ok: false, error: "Этот наряд уже гарантийный" };
+
+  const number = nextOrderNumber();
+  const created = db
+    .insert(orders)
+    .values({
+      number,
+      clientId: src.clientId,
+      vehicleId: src.vehicleId,
+      masterId: src.masterId,
+      status: "new",
+      complaint: `Гарантия по наряду № ${src.number}`,
+      warrantyOf: src.id,
+    })
+    .returning({ id: orders.id })
+    .get();
+
+  const items = db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).all();
+  for (const i of items) {
+    db.insert(orderItems)
+      .values({
+        orderId: created.id,
+        kind: i.kind,
+        refId: i.refId,
+        name: i.name,
+        qty: i.qty,
+        price: 0,
+        cost: 0,
+        sort: i.sort,
+        warranty: 1,
+      })
+      .run();
+  }
+
+  logAction(user.id, "order.warranty", "order", created.id, { source: src.id, items: items.length });
+  revalidatePath("/orders");
+  revalidatePath(`/orders/${orderId}`);
+  return { ok: true, id: created.id };
+}
+
+/* ── Контроль качества перед выдачей ──────────────────────────────────── */
+
+export async function toggleChecklist(orderId: number, item: string, done: boolean): Promise<Result> {
+  const user = await requireUser();
+  if (!QUALITY_ITEMS.some((i) => i.key === item)) return { ok: false, error: "Неизвестный пункт" };
+
+  const order = db.select({ masterId: orders.masterId }).from(orders).where(eq(orders.id, orderId)).get();
+  if (!order) return { ok: false, error: "Наряд не найден" };
+  if (user.role === "master" && order.masterId !== user.id) {
+    return { ok: false, error: "Наряд назначен другому мастеру" };
+  }
+
+  if (done) {
+    sqlite
+      .prepare(
+        `INSERT INTO order_checklist (order_id, item, done_at, done_by) VALUES (?, ?, datetime('now','localtime'), ?)
+         ON CONFLICT(order_id, item) DO NOTHING`
+      )
+      .run(orderId, item, user.id);
+  } else {
+    sqlite.prepare("DELETE FROM order_checklist WHERE order_id = ? AND item = ?").run(orderId, item);
+  }
+  logAction(user.id, done ? "order.checklist_done" : "order.checklist_undo", "order", orderId, { item });
+  revalidatePath(`/orders/${orderId}`);
+  revalidatePath("/orders");
+  return { ok: true };
+}
+
+/* ── Оплата по ссылке ─────────────────────────────────────────────────── */
+
+function payUrl(token: string): string {
+  const base = readSettings(["public_url"]).public_url.trim().replace(/\/+$/, "");
+  return `${base || ""}/pay/${token}`;
+}
+
+/** Ссылка на оплату наряда: создаётся один раз и переиспользуется. */
+export async function createPayLink(
+  orderId: number
+): Promise<{ ok: boolean; error?: string; token?: string; url?: string }> {
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Ссылку на оплату делает администратор" };
+  const order = db.select({ token: orders.payToken }).from(orders).where(eq(orders.id, orderId)).get();
+  if (!order) return { ok: false, error: "Наряд не найден" };
+
+  let token = order.token;
+  if (!token) {
+    token = randomUUID().replace(/-/g, "");
+    db.update(orders).set({ payToken: token }).where(eq(orders.id, orderId)).run();
+    logAction(user.id, "order.pay_link", "order", orderId);
+  }
+  return { ok: true, token, url: payUrl(token) };
+}
+
+/** Отправить ссылку на оплату клиенту в MAX. */
+export async function sendPayLink(orderId: number): Promise<Result> {
+  const user = await requireUser();
+  if (user.role === "master") return { ok: false, error: "Отправляет администратор" };
+  const order = db
+    .select({ clientId: orders.clientId, number: orders.number })
+    .from(orders)
+    .where(eq(orders.id, orderId))
+    .get();
+  if (!order?.clientId) return { ok: false, error: "У наряда нет клиента" };
+
+  const link = await createPayLink(orderId);
+  if (!link.ok || !link.token) return { ok: false, error: link.error || "Не получилось создать ссылку" };
+  if (!readSettings(["public_url"]).public_url.trim()) {
+    return { ok: false, error: "Укажите публичный адрес CRM в Настройках — иначе клиент не откроет ссылку" };
+  }
+  const due = sqlite
+    .prepare("SELECT due FROM order_due WHERE order_id = ?")
+    .get(orderId) as { due: number } | undefined;
+  const ok = await notifyClient(
+    order.clientId,
+    `Наряд № ${order.number}: к оплате ${Math.max(0, Number(due?.due || 0)).toLocaleString("ru-RU")} ₽.\n` +
+      `Оплатить можно по ссылке: ${link.url}\nСсылка открывается без входа в CRM.`,
+    { dedupeKey: `paylink:${orderId}` }
+  );
+  return ok ? { ok: true } : { ok: false, error: "Клиент не привязан к MAX" };
+}
+
+/**
+ * Клиент нажал «Я оплатил» на публичной странице. Деньги не зачисляем сами —
+ * сообщаем администратору и помечаем заявку, подтверждает её приёмщик.
+ */
+export async function claimPaid(token: string): Promise<Result> {
+  if (!/^[a-f0-9]{16,64}$/.test(token)) return { ok: false, error: "Неверная ссылка" };
+  const order = sqlite
+    .prepare("SELECT id, number, pay_claimed_at FROM orders WHERE pay_token = ?")
+    .get(token) as { id: number; number: string; pay_claimed_at: string | null } | undefined;
+  if (!order) return { ok: false, error: "Ссылка не действует" };
+  if (order.pay_claimed_at) return { ok: true };
+
+  sqlite
+    .prepare("UPDATE orders SET pay_claimed_at = datetime('now','localtime') WHERE id = ?")
+    .run(order.id);
+  logAction(null, "order.pay_claimed", "order", order.id);
+  const due = sqlite
+    .prepare("SELECT due FROM order_due WHERE order_id = ?")
+    .get(order.id) as { due: number } | undefined;
+  await notifyAdminMax(
+    `💳 Клиент сообщил об оплате наряда № ${order.number} на ${Math.max(0, Number(due?.due || 0)).toLocaleString("ru-RU")} ₽.\nПроверьте поступление и подтвердите оплату в CRM.`,
+    `payclaim:${order.id}`
+  );
+  return { ok: true };
+}
+
+/* ── Схема повреждений при приёмке ────────────────────────────────────── */
+
+const DAMAGE_KINDS = ["scratch", "dent", "chip", "crack", "rust"] as const;
+
+export async function addDamage(
+  orderId: number,
+  input: { x: number; y: number; kind: string; note?: string }
+): Promise<Result> {
+  const user = await requireUser();
+  const order = db.select({ masterId: orders.masterId }).from(orders).where(eq(orders.id, orderId)).get();
+  if (!order) return { ok: false, error: "Наряд не найден" };
+  if (user.role === "master" && order.masterId !== user.id) {
+    return { ok: false, error: "Наряд назначен другому мастеру" };
+  }
+  if (!DAMAGE_KINDS.includes(input.kind as (typeof DAMAGE_KINDS)[number])) {
+    return { ok: false, error: "Неизвестный тип повреждения" };
+  }
+  const x = Math.min(100, Math.max(0, Number(input.x)));
+  const y = Math.min(100, Math.max(0, Number(input.y)));
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, error: "Не выбрано место" };
+
+  db.insert(orderDamages)
+    .values({
+      orderId,
+      x,
+      y,
+      kind: input.kind,
+      note: (input.note || "").trim().slice(0, 200) || null,
+      createdBy: user.id,
+    })
+    .run();
+  logAction(user.id, "order.damage_add", "order", orderId, { kind: input.kind });
+  revalidatePath(`/orders/${orderId}`);
+  return { ok: true };
+}
+
+export async function deleteDamage(id: number): Promise<Result> {
+  const user = await requireUser();
+  const row = db
+    .select({ orderId: orderDamages.orderId, masterId: orders.masterId })
+    .from(orderDamages)
+    .innerJoin(orders, eq(orders.id, orderDamages.orderId))
+    .where(eq(orderDamages.id, id))
+    .get();
+  if (!row) return { ok: false, error: "Отметка не найдена" };
+  if (user.role === "master" && row.masterId !== user.id) {
+    return { ok: false, error: "Наряд назначен другому мастеру" };
+  }
+  db.delete(orderDamages).where(eq(orderDamages.id, id)).run();
+  logAction(user.id, "order.damage_delete", "order", row.orderId);
+  revalidatePath(`/orders/${row.orderId}`);
+  return { ok: true };
 }

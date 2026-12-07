@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 const created = sql`(datetime('now','localtime'))`;
 
@@ -53,6 +53,30 @@ export const clients = sqliteTable("clients", {
   discountPct: real("discount_pct").notNull().default(0),
   /** Избранный клиент — постоянник или VIP, показывается первым в списке */
   favorite: integer("favorite").notNull().default(0),
+  /** Теги через запятую: такси, корпоративный, только ТО. */
+  tags: text("tags"),
+  createdAt: text("created_at").notNull().default(created),
+});
+
+/** Отсутствия мастеров: отпуск, больничный, выходной. */
+export const staffAbsences = sqliteTable("staff_absences", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  dateFrom: text("date_from").notNull(),
+  dateTo: text("date_to").notNull(),
+  kind: text("kind", { enum: ["vacation", "sick", "off"] }).notNull().default("vacation"),
+  note: text("note"),
+  createdAt: text("created_at").notNull().default(created),
+});
+
+/** Сохранённые выборки: имя и ссылка с фильтрами, общие для сотрудников. */
+export const savedViews = sqliteTable("saved_views", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  href: text("href").notNull(),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: text("created_at").notNull().default(created),
 });
 
@@ -158,6 +182,12 @@ export const orders = sqliteTable("orders", {
   notifiedReady: integer("notified_ready").notNull().default(0),
   /** Ожидаемый срок поставки запчастей, свободный текст */
   partsEta: text("parts_eta"),
+  /** Гарантийный случай: ссылка на исходный наряд. */
+  warrantyOf: integer("warranty_of"),
+  /** Токен публичной страницы оплаты /pay/<token>. */
+  payToken: text("pay_token"),
+  /** Клиент нажал «я оплатил» на странице оплаты. */
+  payClaimedAt: text("pay_claimed_at"),
 });
 
 export const orderItems = sqliteTable("order_items", {
@@ -181,6 +211,36 @@ export const orderItems = sqliteTable("order_items", {
   approval: text("approval", { enum: ["pending", "approved", "declined"] })
     .notNull()
     .default("pending"),
+  /** Позиция по гарантии: клиент не платит. */
+  warranty: integer("warranty").notNull().default(0),
+});
+
+/** Чек-лист контроля качества перед выдачей автомобиля. */
+export const orderChecklist = sqliteTable(
+  "order_checklist",
+  {
+    orderId: integer("order_id")
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    item: text("item").notNull(),
+    doneAt: text("done_at").notNull().default(created),
+    doneBy: integer("done_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [primaryKey({ columns: [t.orderId, t.item] })]
+);
+
+/** Отметки повреждений на схеме автомобиля при приёмке. */
+export const orderDamages = sqliteTable("order_damages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  orderId: integer("order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "cascade" }),
+  x: real("x").notNull(),
+  y: real("y").notNull(),
+  kind: text("kind").notNull().default("scratch"),
+  note: text("note"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: text("created_at").notNull().default(created),
 });
 
 export const documents = sqliteTable("documents", {

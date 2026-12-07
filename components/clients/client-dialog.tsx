@@ -143,6 +143,9 @@ export function ClientDialog({
               </div>
             </div>
           ) : null}
+          <Field label="Теги" hint="Через запятую: такси, корпоративный, только ТО">
+            <Input name="tags" defaultValue={client?.tags ?? ""} placeholder="такси, корпоративный" />
+          </Field>
           <Field label="Заметка">
             <Textarea name="note" defaultValue={client?.note ?? ""} placeholder="Особенности клиента, договорённости" />
           </Field>
