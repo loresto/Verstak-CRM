@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Демо: карточка заказ-наряда — Верстак</title>
+    <meta name="description" content="Интерактивное демо карточки заказ-наряда CRM «Верстак»: этапы приёмки, согласование доп. работ, оплата и закрытие. Данные ненастоящие." />
+    <link rel="stylesheet" href="assets/demo.css" />
+  </head>
+  <body>
+    <div class="demobar" role="status">
+      Демо: данные ненастоящие. Этапы, согласование и суммы работают в браузере, сервер не нужен.
+    </div>
+
+    <header class="demo-header">
+      <div class="demo-header-inner">
+        <a class="brand" href="./">
+          <span class="brand-mark">В</span>
+          <span>Верстак<span class="brand-sub">CRM для автосервиса</span></span>
+        </a>
+        <nav class="site-nav" aria-label="Навигация демо">
+          <a href="index.html">О проекте</a>
+          <a href="https://github.com/loresto/Verstak-CRM">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="page">
+      <a class="backlink" href="index.html">← Вернуться на главную</a>
+
+      <div class="page-head">
+        <div>
+          <h1 id="order-title">Наряд 2026-0013</h1>
+          <p class="page-sub" id="order-sub">Загрузка данных демо…</p>
+        </div>
+        <span class="badge">В работе</span>
+      </div>
+
+      <nav class="stepper" id="stepper" aria-label="Этапы наряда"></nav>
+
+      <div class="layout">
+        <div class="col-main" id="stage"></div>
+        <aside class="col-side" id="side" aria-label="Справка по наряду"></aside>
+      </div>
+
+      <div id="action-bar" aria-label="Действия этапа"></div>
+    </main>
+
+    <div class="toast" id="toast" role="status" hidden></div>
+
+    <script src="assets/demo.js"></script>
+  </body>
+</html>

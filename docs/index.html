@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Верстак — CRM для автосервиса. Демо</title>
+    <meta
+      name="description"
+      content="CRM автосервиса «Верстак»: записи, заказ-наряды с этапами, согласование доп. работ, оплата, склад, документы и MAX-бот. Демо карточки наряда без сервера."
+    />
+    <link rel="stylesheet" href="assets/demo.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <a class="brand" href="./">
+          <span class="brand-mark">В</span>
+          <span>Верстак<span class="brand-sub">CRM для автосервиса</span></span>
+        </a>
+        <nav class="site-nav" aria-label="Разделы лендинга">
+          <a href="#features">Возможности</a>
+          <a href="#stages">Этапы наряда</a>
+          <a href="#screens">Экраны</a>
+          <a href="#start">Запуск</a>
+          <a class="btn btn-sm" href="demo.html">Открыть демо</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero wrap">
+        <h1>Заказ-наряд, который ведёт администратора по шагам</h1>
+        <p class="lead">
+          «Верстак» — CRM для автосервиса и детейлинга: записи на приём, заказ-наряды,
+          согласование доп. работ с клиентом, оплата, склад, документы по ГОСТ и MAX-бот.
+          Работает на одном компьютере сервиса и открывается с телефонов мастеров.
+        </p>
+        <div class="hero-actions">
+          <a class="btn" href="demo.html">Открыть демо</a>
+          <a class="btn btn-secondary" href="https://github.com/loresto/Verstak-CRM">Исходный код на GitHub</a>
+        </div>
+        <div class="chips">
+          <span class="chip">Next.js 15</span>
+          <span class="chip">SQLite</span>
+          <span class="chip">Локально, без облака</span>
+          <span class="chip">Роли: админ, приёмщик, мастер</span>
+          <span class="chip">MAX-бот</span>
+        </div>
+        <p class="small muted" style="margin-top: 14px">
+          Демо — статическая копия карточки наряда на вымышленных данных. Сервер и база не нужны.
+        </p>
+      </section>
+
+      <section class="section wrap" id="features">
+        <h2>Для кого</h2>
+        <p class="section-lead">Три роли, три разных экрана. Никто не видит лишнего.</p>
+        <div class="cards">
+          <article class="card">
+            <h3>Владельцу сервиса</h3>
+            <p>Выручка, загрузка постов, долги по нарядам, зарплата мастеров и журнал действий — на одном экране «Обзор».</p>
+          </article>
+          <article class="card">
+            <h3>Администратору и приёмщику</h3>
+            <p>Приёмка машины, дефектовка, согласование доп. работ, оплата и закрытие наряда с актом — по этапам.</p>
+          </article>
+          <article class="card">
+            <h3>Мастеру</h3>
+            <p>«Мой день» на телефоне: свои наряды, отметки выполненных работ, диагностика ходовой, фото до и после.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section wrap" id="stages">
+        <h2>Этапы заказ-наряда</h2>
+        <p class="section-lead">
+          Одна страница вместо длинной портянки. Сверху степпер, в работе — только текущий этап,
+          справа — клиент, авто и деньги. Согласование доп. работ — отдельный этап.
+        </p>
+        <div class="steps-grid">
+          <div class="step-card"><span class="step-num">1</span><div><b>Приёмка</b><span>Чек-лист, повреждения на схеме, фото «до», диагностика</span></div></div>
+          <div class="step-card"><span class="step-num">2</span><div><b>Согласование</b><span>Клиент принимает или отклоняет каждую доп. работу</span></div></div>
+          <div class="step-card"><span class="step-num">3</span><div><b>Работы</b><span>Позиции наряда, цены, отметки выполнения мастером</span></div></div>
+          <div class="step-card"><span class="step-num">4</span><div><b>Контроль</b><span>Чек-лист качества. Без него наряд не закрыть</span></div></div>
+          <div class="step-card"><span class="step-num">5</span><div><b>Оплата</b><span>Итог, оплачено, остаток, приём оплаты и ссылка по СБП</span></div></div>
+          <div class="step-card"><span class="step-num">6</span><div><b>Закрытие</b><span>Сводка готовности, документы и печать акта</span></div></div>
+        </div>
+
+        <div class="cta-band">
+          <div>
+            <b>Согласование доп. работ — главный экран смены</b>
+            <p>Нажмите «Согласовано» или «Отказ» — итог, оплачено и остаток пересчитаются сразу.</p>
+          </div>
+          <a class="btn" href="demo.html">Попробовать в демо</a>
+        </div>
+      </section>
+
+      <section class="section wrap" id="screens">
+        <h2>Экраны</h2>
+        <p class="section-lead">Снимки настоящего интерфейса на демо-данных из <code>npm run db:seed</code>.</p>
+        <div class="gallery">
+          <figure class="shot">
+            <img src="screenshots/02-naryady.png" alt="Список заказ-нарядов с фильтрами по статусам" loading="lazy" />
+            <figcaption>Список нарядов: статусы, готовность, долги</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/03-naryad.png" alt="Карточка наряда, этап «Приёмка»" loading="lazy" />
+            <figcaption>Приёмка: чек-лист, повреждения, фото, диагностика</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/03a-naryad-soglasovanie.png" alt="Карточка наряда, этап «Согласование»" loading="lazy" />
+            <figcaption>Согласование доп. работ с клиентом</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/03b-naryad-oplata.png" alt="Карточка наряда, этап «Оплата»" loading="lazy" />
+            <figcaption>Оплата: итог, оплачено и остаток</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/03c-naryad-zakrytie.png" alt="Карточка наряда, этап «Закрытие»" loading="lazy" />
+            <figcaption>Закрытие: готовность, документы, печать акта</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/01-obzor.png" alt="Экран «Обзор»: записи, выручка, загрузка мастеров" loading="lazy" />
+            <figcaption>Обзор дня: выручка и загрузка</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section wrap" id="start">
+        <h2>Запустить локально</h2>
+        <p class="section-lead">
+          Приложение работает на своём компьютере: база SQLite в папке <code>data/</code>, облако не нужно.
+          Нужен Node.js 20 или новее.
+        </p>
+        <pre class="terminal"><code><span class="c"># 1. Код</span>
+git clone https://github.com/loresto/Verstak-CRM.git
+cd Verstak-CRM
+
+<span class="c"># 2. Зависимости</span>
+npm install
+
+<span class="c"># 3. База и демо-данные</span>
+npm run db:push
+npm run db:seed
+
+<span class="c"># 4. Запуск: http://127.0.0.1:3100</span>
+npm run dev</code></pre>
+        <p class="small muted" style="margin-top: 10px">
+          Вход по умолчанию: <code>admin</code> / <code>admin</code>. Печать актов — через
+          <code>npm run print-agent</code>, MAX-бот — через <code>npm run bot</code>.
+        </p>
+        <div class="cta-band">
+          <div>
+            <b>Только посмотреть демо наряда?</b>
+            <p>Оно статическое: этапы, согласование и суммы работают в браузере без установки.</p>
+          </div>
+          <a class="btn" href="demo.html">Открыть демо</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <span>Верстак · CRM для автосервиса · лицензия MIT</span>
+        <span><a href="https://github.com/loresto/Verstak-CRM">GitHub</a> · <a href="demo.html">Демо наряда</a></span>
+      </div>
+    </footer>
+  </body>
+</html>
