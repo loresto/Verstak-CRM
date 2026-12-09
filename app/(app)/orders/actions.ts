@@ -621,6 +621,42 @@ export async function createDocument(
   return { ok: true as const, id: doc.id, already: false as const };
 }
 
+/**
+ * Финал пошагового выполнения: закрыть наряд и поставить акт в очередь печати.
+ * Повторный вызов на уже закрытом наряде только печатает акт заново —
+ * снимок документа при этом не меняется.
+ */
+export async function closeOrderAndPrintAct(
+  orderId: number
+): Promise<{ ok: boolean; error?: string; closed?: boolean }> {
+  const user = await requireAdmin();
+  const wasClosed = orderClosed(orderId);
+  if (!wasClosed) {
+    if (!checklistComplete(orderId)) {
+      return { ok: false, error: "Сначала отметьте контроль качества: раздел «Выдача» в наряде" };
+    }
+    const status = await setOrderStatus(orderId, "closed");
+    if (!status.ok) return { ok: false, error: status.error || "Не удалось закрыть наряд" };
+  }
+
+  const doc = await createDocument(orderId, "act");
+  if (!doc.ok) return { ok: false, error: doc.error || "Не удалось создать акт" };
+
+  const print = await queueDocumentPrint(doc.id);
+  logAction(user.id, "order.close_print", "order", orderId, { documentId: doc.id, queued: print.ok });
+  revalidatePath(`/orders/${orderId}`);
+  revalidatePath("/documents");
+  if (!print.ok) {
+    return {
+      ok: false,
+      error: `${wasClosed ? "Акт не поставлен" : "Наряд закрыт, но акт не поставлен"} в очередь печати: ${
+        print.error || "проверьте настройки принтера"
+      }`,
+    };
+  }
+  return { ok: true, closed: !wasClosed };
+}
+
 /** Отмеченные в списке наряды: без дублей и ограничения на размер пачки. */
 function bulkIds(fd: FormData): number[] {
   return [...new Set(fd.getAll("ids").map((v) => Number(v)))]

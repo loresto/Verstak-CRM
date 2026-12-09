@@ -24,13 +24,23 @@ export type AcceptanceData = {
   by?: string;
 };
 
-export function Acceptance({ orderId, data }: { orderId: number; data: AcceptanceData | null }) {
+export function Acceptance({
+  orderId,
+  data,
+  damages = 0,
+}: {
+  orderId: number;
+  data: AcceptanceData | null;
+  /** Отмечено повреждений на схеме — напоминаем поставить галочку в чек-листе. */
+  damages?: number;
+}) {
   const router = useRouter();
   const [items, setItems] = useState<Record<string, boolean>>(data?.items ?? {});
   const [comment, setComment] = useState(data?.comment ?? "");
   const [pending, start] = useTransition();
 
   const checked = Object.values(items).filter(Boolean).length;
+  const damageHint = damages > 0 && !items.damage;
 
   return (
     <div className="space-y-3">
@@ -43,6 +53,12 @@ export function Acceptance({ orderId, data }: { orderId: number; data: Acceptanc
           </span>
         ) : null}
       </div>
+
+      {damageHint ? (
+        <p className="rounded-lg bg-warning-soft px-2.5 py-2 text-[11.5px] leading-relaxed text-warning">
+          На схеме отмечено повреждений: {damages} — поставьте галочку «Повреждения отмечены».
+        </p>
+      ) : null}
 
       <div className="grid gap-1.5 grid-cols-1 sm:grid-cols-2">
         {ACCEPTANCE_ITEMS.map((it) => (
