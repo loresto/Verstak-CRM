@@ -315,9 +315,11 @@
       '<div class="side-row"><span class="side-ico blue">🚗</span><div><div class="plate">' + o.vehicle.plate + '</div><div class="small muted">' + o.vehicle.make + " " + o.vehicle.model + ", " + o.vehicle.year + " · " + new Intl.NumberFormat("ru-RU").format(o.mileage) + " км</div></div></div>" +
       (o.complaint ? '<div class="note">Жалоба: ' + o.complaint + "</div>" : "") +
       (o.note ? '<div class="note-warn">' + o.note + "</div>" : "") +
-      '<div class="note" style="display:flex;gap:8px;align-items:center;justify-content:space-between">' +
-      "<span>Гарантия" + (o.warranty.active ? " · наряд № " + o.warranty.of : "") + "</span>" +
-      '<span class="badge badge-slate">' + (o.warranty.active ? "гарантийный случай" : "нет") + "</span></div>" +
+      '<div class="note">' +
+      '<div class="row-between"><span>Гарантия</span><span class="badge badge-slate">' +
+      (o.warranty.active ? "гарантийный случай" : "нет") + "</span></div>" +
+      (o.warranty.active ? '<div class="small muted" style="margin-top:4px">Исходный наряд № ' + o.warranty.of + "</div>" : "") +
+      "</div>" +
       "</div></section>" +
       '<section class="panel side-card" id="money-card">' +
       '<div class="panel-head"><h2>Деньги</h2><span class="aside">Наряд ' + o.number + "</span></div>" +

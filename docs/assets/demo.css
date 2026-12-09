@@ -493,7 +493,10 @@ pre.terminal .c { color: #9a9db0; }
   .action-buttons .btn { flex: 1 1 auto; }
   .approve-sum { width: 100%; text-align: left; }
   .damage-car { width: 120px; }
-  .site-nav { width: 100%; margin-left: 0; }
+  /* На телефоне в шапке остаётся бренд и кнопка демо — ссылки уводим, чтобы не было переносов. */
+  .site-header-inner { flex-wrap: nowrap; }
+  .site-nav { width: auto; margin-left: auto; flex-wrap: nowrap; }
+  .site-nav a:not(.btn) { display: none; }
 }
 
 /* Уважаем «меньше движения» */
